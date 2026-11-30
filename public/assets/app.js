@@ -143,10 +143,20 @@
     }));
     let analysis = pick(data, ["analysis", "output", "report", "ai_analysis"], "");
     if (analysis && typeof analysis === "object") analysis = pick(analysis, ["output", "text", "content"], JSON.stringify(analysis, null, 2));
+    // Extract dollar prediction object (new format, backward compatible).
+    const dollar = data.dollar && typeof data.dollar === "object" ? data.dollar : null;
+    // Extract structured analysis data (confidence, scenarios).
+    let analysisData = data.analysis_data && typeof data.analysis_data === "object" ? data.analysis_data : null;
+    // Fallback: if analysis is an object with confidence_percent or scenarios, use it directly.
+    if (!analysisData && data.analysis && typeof data.analysis === "object" && (data.analysis.confidence_percent !== undefined || data.analysis.scenarios)) {
+      analysisData = data.analysis;
+    }
     return {
       generated_at: pick(data, ["generated_at", "updated_at", "timestamp"]),
       received_at: pick(data, ["server_received_at", "received_at"]),
-      assets, forecasts, news, analysis: String(analysis || ""), sources: data.sources || data.source_status || {}
+      assets, forecasts, news, analysis: String(analysis || ""), sources: data.sources || data.source_status || {},
+      dollar, analysisData,
+      predictionAccuracy: data.prediction_accuracy && typeof data.prediction_accuracy === "object" ? data.prediction_accuracy : null
     };
   }
   function marketTableRows(data) {
@@ -224,6 +234,124 @@
     renderChart(selectedIndex !== "" ? d.assets[Number(selectedIndex)] : null);
     $("#error-banner").classList.add("hidden");
     $("#demo-banner").classList.toggle("hidden", Boolean(d.generated_at || d.assets.length || d.news.length || d.analysis));
+
+    // ── Render Dollar Prediction Detail ──
+    const predPanel = $("#prediction-detail-panel");
+    const dollar = d.dollar;
+    if (dollar && (dollar.actual_price != null || dollar.predicted_price != null)) {
+      predPanel.classList.remove("hidden");
+      $("#pred-actual-price").textContent = dollar.actual_price != null ? money(dollar.actual_price) : "—";
+      $("#pred-predicted-price").textContent = dollar.predicted_price != null ? money(dollar.predicted_price) : "—";
+      $("#pred-timeframe").textContent = safeText(dollar.prediction_timeframe, "مشخص نشده");
+      $("#pred-main-reason").textContent = safeText(dollar.main_reason, "دلیلی ارائه نشده");
+      const deltaPill = $("#pred-delta-pill");
+      const actualNum = Number(dollar.actual_price);
+      const predNum = Number(dollar.predicted_price);
+      if (Number.isFinite(actualNum) && Number.isFinite(predNum) && actualNum > 0) {
+        const pct = ((predNum - actualNum) / actualNum) * 100;
+        deltaPill.textContent = `${pct > 0 ? "+" : ""}${new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 2 }).format(pct)}٪`;
+        deltaPill.className = `prediction-delta-pill ${pct > 0 ? "positive" : pct < 0 ? "negative" : "neutral"}`;
+      } else {
+        deltaPill.textContent = "—";
+        deltaPill.className = "prediction-delta-pill neutral";
+      }
+    } else {
+      predPanel.classList.add("hidden");
+    }
+
+    // ── Render Confidence Bar ──
+    const confPanel = $("#confidence-panel");
+    const ad = d.analysisData;
+    if (ad && ad.confidence_percent != null) {
+      confPanel.classList.remove("hidden");
+      const conf = Math.max(0, Math.min(100, Number(ad.confidence_percent) || 0));
+      $("#confidence-bar-fill").style.width = conf + "%";
+      $("#confidence-progressbar")?.setAttribute("aria-valuenow", String(conf));
+      $("#confidence-value").textContent = new Intl.NumberFormat("fa-IR").format(conf) + "٪";
+    } else {
+      confPanel.classList.add("hidden");
+    }
+
+    // ── Render Scenario Cards ──
+    const scenPanel = $("#scenarios-panel");
+    if (ad && ad.scenarios) {
+      scenPanel.classList.remove("hidden");
+      const sc = ad.scenarios;
+      const bullProb = Math.max(0, Number(sc.bullish?.probability) || 0);
+      const neutProb = Math.max(0, Number(sc.neutral?.probability) || 0);
+      const bearProb = Math.max(0, Number(sc.bearish?.probability) || 0);
+      const totalProb = bullProb + neutProb + bearProb || 1;
+      $("#mix-bullish").style.width = ((bullProb / totalProb) * 100).toFixed(1) + "%";
+      $("#mix-neutral").style.width = ((neutProb / totalProb) * 100).toFixed(1) + "%";
+      $("#mix-bearish").style.width = ((bearProb / totalProb) * 100).toFixed(1) + "%";
+      // Bullish
+      const bull = sc.bullish || {};
+      $("#prob-bullish-fill").style.width = Math.min(100, bullProb) + "%";
+      $("#prob-bullish-text").textContent = bull.probability != null ? new Intl.NumberFormat("fa-IR").format(bull.probability) + "٪" : "—";
+      $("#scenario-bullish-target").textContent = bull.target_price != null ? money(bull.target_price) + " تومان" : "—";
+      $("#scenario-bullish-reason").textContent = safeText(bull.reason, "دلیلی ارائه نشده");
+      // Bearish
+      const bear = sc.bearish || {};
+      $("#prob-bearish-fill").style.width = Math.min(100, bearProb) + "%";
+      $("#prob-bearish-text").textContent = bear.probability != null ? new Intl.NumberFormat("fa-IR").format(bear.probability) + "٪" : "—";
+      $("#scenario-bearish-target").textContent = bear.target_price != null ? money(bear.target_price) + " تومان" : "—";
+      $("#scenario-bearish-reason").textContent = safeText(bear.reason, "دلیلی ارائه نشده");
+      // Neutral
+      const neut = sc.neutral || {};
+      $("#prob-neutral-fill").style.width = Math.min(100, neutProb) + "%";
+      $("#prob-neutral-text").textContent = neut.probability != null ? new Intl.NumberFormat("fa-IR").format(neut.probability) + "٪" : "—";
+      $("#scenario-neutral-target").textContent = safeText(neut.price_range, neut.target_price != null ? money(neut.target_price) + " تومان" : "—");
+      $("#scenario-neutral-reason").textContent = safeText(neut.reason, "دلیلی ارائه نشده");
+    } else {
+      scenPanel.classList.add("hidden");
+    }
+
+    // ── Render Prediction Accuracy Panel ──
+    const accPanel = $("#accuracy-panel");
+    const acc = d.predictionAccuracy;
+    if (acc || (dollar && dollar.predicted_price != null)) {
+      accPanel.classList.remove("hidden");
+      const badge = $("#accuracy-status-badge");
+      if (acc && acc.total_evaluated > 0) {
+        $("#accuracy-empty").classList.add("hidden");
+        $("#accuracy-content").classList.remove("hidden");
+        const avg = Number(acc.average_accuracy_percent) || 0;
+        badge.textContent = avg >= 95 ? "دقت بالا" : avg >= 85 ? "دقت قابل قبول" : "نوسان بالا";
+        badge.className = `source-chip ${avg >= 95 ? "status-ok" : avg >= 85 ? "status-warn" : "status-error"}`;
+        $("#acc-avg-percent").textContent = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 2 }).format(avg) + "٪";
+        $("#acc-eval-count").textContent = `بر اساس ${money(acc.total_evaluated)} ارزیابی ثبت‌شده`;
+        $("#acc-dir-rate").textContent = acc.direction_hit_rate_percent != null
+          ? new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1 }).format(acc.direction_hit_rate_percent) + "٪"
+          : "—";
+        $("#acc-mae").textContent = acc.mean_absolute_error != null ? money(acc.mean_absolute_error) : "—";
+        const rows = Array.isArray(acc.recent) ? acc.recent : [];
+        $("#accuracy-history-body").innerHTML = rows.map(item => {
+          const dirBadge = item.direction_correct === true
+            ? '<span class="acc-badge pass">درست</span>'
+            : item.direction_correct === false
+              ? '<span class="acc-badge fail">نادرست</span>'
+              : '<span class="acc-badge">—</span>';
+          const accVal = item.accuracy_percent != null
+            ? new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 2 }).format(item.accuracy_percent) + "٪"
+            : "—";
+          return `<tr>
+            <td>${escapeHtml(dateText(item.predicted_at))}</td>
+            <td class="num-cell">${escapeHtml(money(item.predicted_price))}</td>
+            <td class="num-cell">${escapeHtml(money(item.actual_price_later))}</td>
+            <td class="num-cell">${escapeHtml(money(item.error_toman))}</td>
+            <td class="num-cell"><strong>${escapeHtml(accVal)}</strong></td>
+            <td>${dirBadge}</td>
+          </tr>`;
+        }).join("");
+      } else {
+        $("#accuracy-empty").classList.remove("hidden");
+        $("#accuracy-content").classList.add("hidden");
+        badge.textContent = acc?.pending_count ? `${money(acc.pending_count)} پیش‌بینی در انتظار ارزیابی` : "در انتظار داده بعدی";
+        badge.className = "source-chip status-warn";
+      }
+    } else {
+      accPanel.classList.add("hidden");
+    }
   }
   async function refresh() {
     const button = $("#refresh-btn"); button.disabled = true; button.textContent = "در حال دریافت…";

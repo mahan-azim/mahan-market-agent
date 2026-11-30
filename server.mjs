@@ -15,6 +15,7 @@ const DEFAULT_CLOCK_SKEW_SECONDS = 300;
 const MAX_ASSETS = 200;
 const MAX_NEWS = 500;
 const MAX_HISTORY_POINTS = 500;
+const MAX_PREDICTION_HISTORY = 50;
 const JSON_HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
   'Cache-Control': 'no-store, max-age=0',
@@ -37,7 +38,7 @@ const MIME_TYPES = {
 
 const OWNER_EMAIL = normalizeEmail(process.env.ADMIN_EMAIL || 'mahaneli1394@gmail.com') || 'mahaneli1394@gmail.com';
 const ACCOUNT_ACCESS_ENABLED = false; // Authentication stays disabled until the separate account workflow is ready.
-let state = { latest: null, events: {}, adminEmails: [], workflowEnabled: true, paidOutput: null, userPlans: {} };
+let state = { latest: null, events: {}, adminEmails: [], workflowEnabled: true, paidOutput: null, userPlans: {}, predictionHistory: [] };
 let writeQueue = Promise.resolve();
 const sheetsHistoryReader = createSheetsHistoryReader();
 let publishWindow = { startedAt: Date.now(), count: 0 };
@@ -64,7 +65,8 @@ async function loadState() {
       adminEmails: Array.isArray(parsed?.adminEmails) ? [...new Set(parsed.adminEmails.map(normalizeEmail).filter(Boolean))] : [],
       workflowEnabled: parsed?.workflowEnabled !== false,
       paidOutput: typeof parsed?.paidOutput === 'string' ? parsed.paidOutput : null,
-      userPlans: parsed?.userPlans && typeof parsed.userPlans === 'object' && !Array.isArray(parsed.userPlans) ? parsed.userPlans : {}
+      userPlans: parsed?.userPlans && typeof parsed.userPlans === 'object' && !Array.isArray(parsed.userPlans) ? parsed.userPlans : {},
+      predictionHistory: Array.isArray(parsed?.predictionHistory) ? parsed.predictionHistory.slice(-MAX_PREDICTION_HISTORY) : []
     };
   } catch (error) {
     if (error.code !== 'ENOENT') {
@@ -164,9 +166,108 @@ function attachHistory(incomingAssets, previousAssets, receivedAt) {
   });
 }
 
+function evaluateAndRecordPredictions(previousHistory, previousLatest, finalActualPrice, finalPredictedPrice, timeframe, receivedAt, generatedAt) {
+  const history = Array.isArray(previousHistory) ? previousHistory.map(item => ({ ...item })) : [];
+
+  // Seed from previousLatest if predictionHistory was not yet initialized.
+  if (!history.length && previousLatest) {
+    const prevPred = Number(previousLatest.dollar?.predicted_price ?? previousLatest.forecasts?.[0]?.predicted_price);
+    const prevAct = Number(previousLatest.dollar?.actual_price ?? previousLatest.forecasts?.[0]?.current_price);
+    if (Number.isFinite(prevPred) && prevPred > 0) {
+      history.push({
+        predicted_at: previousLatest.generated_at || previousLatest.received_at || receivedAt,
+        timeframe: previousLatest.dollar?.prediction_timeframe || null,
+        actual_price_at_prediction: Number.isFinite(prevAct) ? prevAct : null,
+        predicted_price: prevPred,
+        evaluated: false,
+        resolved_at: null,
+        actual_price_later: null,
+        error_toman: null,
+        error_percent: null,
+        accuracy_percent: null,
+        direction_correct: null
+      });
+    }
+  }
+
+  // Evaluate any pending predictions against the newly arrived actual price.
+  if (finalActualPrice !== null && Number.isFinite(finalActualPrice) && finalActualPrice > 0) {
+    for (const entry of history) {
+      if (entry.evaluated || !Number.isFinite(entry.predicted_price) || entry.predicted_price <= 0) continue;
+      const errorToman = Math.abs(finalActualPrice - entry.predicted_price);
+      const errorPercent = Number(((errorToman / entry.predicted_price) * 100).toFixed(2));
+      const accuracyPercent = Number(Math.max(0, Math.min(100, 100 - errorPercent)).toFixed(2));
+      let directionCorrect = null;
+      if (entry.actual_price_at_prediction != null && Number.isFinite(entry.actual_price_at_prediction)) {
+        const predDelta = entry.predicted_price - entry.actual_price_at_prediction;
+        const actualDelta = finalActualPrice - entry.actual_price_at_prediction;
+        directionCorrect = (predDelta === 0 && actualDelta === 0) || (predDelta > 0 && actualDelta > 0) || (predDelta < 0 && actualDelta < 0);
+      }
+      entry.evaluated = true;
+      entry.resolved_at = receivedAt;
+      entry.actual_price_later = finalActualPrice;
+      entry.error_toman = Math.round(errorToman);
+      entry.error_percent = errorPercent;
+      entry.accuracy_percent = accuracyPercent;
+      entry.direction_correct = directionCorrect;
+    }
+  }
+
+  // Record the new prediction as pending for future evaluation.
+  if (finalPredictedPrice !== null && Number.isFinite(finalPredictedPrice) && finalPredictedPrice > 0) {
+    history.push({
+      predicted_at: generatedAt || receivedAt,
+      timeframe: timeframe || null,
+      actual_price_at_prediction: finalActualPrice !== null && Number.isFinite(finalActualPrice) ? finalActualPrice : null,
+      predicted_price: finalPredictedPrice,
+      evaluated: false,
+      resolved_at: null,
+      actual_price_later: null,
+      error_toman: null,
+      error_percent: null,
+      accuracy_percent: null,
+      direction_correct: null
+    });
+  }
+
+  return history.slice(-MAX_PREDICTION_HISTORY);
+}
+
+function summarizePredictionAccuracy(predictionHistory) {
+  const list = Array.isArray(predictionHistory) ? predictionHistory : [];
+  const evaluated = list.filter(item => item && item.evaluated === true && Number.isFinite(item.accuracy_percent));
+  const pendingCount = list.length - evaluated.length;
+  if (!evaluated.length) {
+    return {
+      total_evaluated: 0,
+      pending_count: pendingCount,
+      average_accuracy_percent: null,
+      direction_hit_rate_percent: null,
+      mean_absolute_error: null,
+      latest_evaluation: null,
+      recent: []
+    };
+  }
+  const avgAccuracy = Number((evaluated.reduce((sum, item) => sum + item.accuracy_percent, 0) / evaluated.length).toFixed(2));
+  const mae = Math.round(evaluated.reduce((sum, item) => sum + (Number(item.error_toman) || 0), 0) / evaluated.length);
+  const withDir = evaluated.filter(item => typeof item.direction_correct === 'boolean');
+  const dirHitRate = withDir.length
+    ? Number(((withDir.filter(item => item.direction_correct).length / withDir.length) * 100).toFixed(1))
+    : null;
+  return {
+    total_evaluated: evaluated.length,
+    pending_count: pendingCount,
+    average_accuracy_percent: avgAccuracy,
+    direction_hit_rate_percent: dirHitRate,
+    mean_absolute_error: mae,
+    latest_evaluation: evaluated[evaluated.length - 1],
+    recent: evaluated.slice(-8).reverse()
+  };
+}
+
 function validPayload(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
-  const keys = ['analysis', 'output', 'report', 'ai_analysis', 'news', 'articles', 'assets', 'currencies', 'prices', 'market_context'];
+  const keys = ['analysis', 'output', 'report', 'ai_analysis', 'news', 'articles', 'assets', 'currencies', 'prices', 'market_context', 'dollar', 'free_output', 'paid_output'];
   if (!keys.some(key => payload[key] !== undefined && payload[key] !== null)) return false;
   for (const key of ['news', 'articles', 'assets', 'currencies']) {
     if (payload[key] !== undefined && !Array.isArray(payload[key])) return false;
@@ -474,13 +575,33 @@ async function publish(req, res) {
   };
   const actualPrice = parsePrice(header(req, 'actual_dollar') || header(req, 'actual-dollar'));
   const predictedPrice = parsePrice(header(req, 'predicted_dollar') || header(req, 'predicted-dollar'));
-  const allowedFields = ['assets','currencies','prices','news','articles','analysis','output','report','ai_analysis','sources','market_context','forecasts','predictions','generated_at','updated_at'];
+  const allowedFields = ['assets','currencies','prices','news','articles','analysis','output','report','ai_analysis','sources','market_context','forecasts','predictions','generated_at','updated_at','dollar'];
   const publicPacket = {};
   for (const field of allowedFields) if (inputPayload[field] !== undefined) publicPacket[field] = inputPayload[field];
   if (freeOutput !== null) publicPacket.analysis = String(freeOutput);
-  if ((actualPrice !== null || predictedPrice !== null) && !Array.isArray(publicPacket.assets)) {
-    publicPacket.assets = [{ symbol: 'USD', name: 'دلار آمریکا', ...(actualPrice !== null ? {price: actualPrice} : {}) }];
-    publicPacket.forecasts = [{ name: 'دلار آمریکا', current_price: actualPrice, predicted_price: predictedPrice }];
+
+  // Merge dollar prices from both headers and body.dollar object (backward compatible).
+  const dollarBody = inputPayload.dollar && typeof inputPayload.dollar === 'object' ? inputPayload.dollar : null;
+  const finalActualPrice = actualPrice ?? (dollarBody ? parsePrice(dollarBody.actual_price) : null);
+  const finalPredictedPrice = predictedPrice ?? (dollarBody ? parsePrice(dollarBody.predicted_price) : null);
+
+  // Build/enrich the dollar object for the public response.
+  if (dollarBody || finalActualPrice !== null || finalPredictedPrice !== null) {
+    publicPacket.dollar = {
+      ...(dollarBody || {}),
+      ...(finalActualPrice !== null ? { actual_price: finalActualPrice } : {}),
+      ...(finalPredictedPrice !== null ? { predicted_price: finalPredictedPrice } : {})
+    };
+  }
+
+  // Keep analysis object intact if it's structured (scenarios, confidence, etc.).
+  if (inputPayload.analysis && typeof inputPayload.analysis === 'object' && !Array.isArray(inputPayload.analysis)) {
+    publicPacket.analysis_data = inputPayload.analysis;
+  }
+
+  if ((finalActualPrice !== null || finalPredictedPrice !== null) && !Array.isArray(publicPacket.assets)) {
+    publicPacket.assets = [{ symbol: 'USD', name: 'دلار آمریکا', ...(finalActualPrice !== null ? {price: finalActualPrice} : {}) }];
+    publicPacket.forecasts = [{ name: 'دلار آمریکا', current_price: finalActualPrice, predicted_price: finalPredictedPrice }];
   }
   let incomingUsers = null;
   if (inputPayload.users !== undefined) {
@@ -522,23 +643,35 @@ async function publish(req, res) {
       const enrichedAssets = incomingAssets.length
         ? attachHistory(incomingAssets, previousAssets, receivedAt)
         : previousAssets;
+      const generatedAt = payload.generated_at ?? payload.updated_at ?? receivedAt;
+      const nextPredictionHistory = evaluateAndRecordPredictions(
+        state.predictionHistory,
+        previous,
+        finalActualPrice,
+        finalPredictedPrice,
+        publicPacket.dollar?.prediction_timeframe || null,
+        receivedAt,
+        generatedAt
+      );
       const nextLatest = {
         ...(previous && typeof previous === 'object' ? previous : {}),
         ...payload,
-        generated_at: payload.generated_at ?? payload.updated_at ?? receivedAt,
+        generated_at: generatedAt,
         assets: enrichedAssets,
         news: Array.isArray(payload.news) ? payload.news.slice(0, MAX_NEWS)
           : Array.isArray(payload.articles) ? payload.articles.slice(0, MAX_NEWS)
           : Array.isArray(previous?.news) ? previous.news : [],
         sources: payload.sources ?? previous?.sources ?? {},
+        prediction_accuracy: summarizePredictionAccuracy(nextPredictionHistory),
         received_at: receivedAt,
         event_id: eventId,
         server_received_at: receivedAt
       };
-      for (const privateKey of ['users', 'userPlans', 'paid_output', 'paidOutput', 'free_output', 'privateData']) delete nextLatest[privateKey];
+      for (const privateKey of ['users', 'userPlans', 'paid_output', 'paidOutput', 'free_output', 'freeOutput', 'privateData']) delete nextLatest[privateKey];
       nextEvents[eventKey] = { event_id_hash: idHash, received_at: receivedAt };
       const nextState = {
         ...state, latest: nextLatest, events: nextEvents,
+        predictionHistory: nextPredictionHistory,
         ...(incomingUsers !== null ? { userPlans: incomingUsers } : {}),
         ...(paidOutput !== null ? { paidOutput: String(paidOutput) } : {})
       };

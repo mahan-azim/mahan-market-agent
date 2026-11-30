@@ -33,6 +33,6 @@ test('existing refresh button is preserved', () => {
 });
 
 test('updated JS and CSS are requested with fresh asset versions', () => {
-  assert.match(html, /\/assets\/style\.css\?v=20261122-profile-disabled/);
-  assert.match(html, /\/assets\/app\.js\?v=20261122-profile-disabled/);
+  assert.match(html, /\/assets\/style\.css\?v=20261130-prediction-scenarios/);
+  assert.match(html, /\/assets\/app\.js\?v=20261130-prediction-scenarios/);
 });

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#07111b">
   <title>ماهان مارکت ایجنت | پایش بازار</title>
   <link rel="icon" type="image/svg+xml" href="/assets/mahan-market-agent.svg">
-  <link rel="stylesheet" href="/assets/style.css?v=20261122-profile-disabled">
+  <link rel="stylesheet" href="/assets/style.css?v=20261130-prediction-scenarios">
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -50,6 +50,188 @@
           <article class="stat-card"><span>اخبار دریافتی</span><strong id="news-count">۰</strong><small>از ورک‌فلو</small></article>
           <article class="stat-card"><span>آخرین دریافت</span><strong id="data-age">—</strong><small>زمان ثبت دریافت در سرور</small></article>
         </div>
+
+        <!-- Primary Dollar Prediction & Confidence Panel -->
+        <article class="panel prediction-detail-panel hidden" id="prediction-detail-panel">
+          <div class="panel-head">
+            <div>
+              <h3>پیش‌بینی قیمت دلار</h3>
+              <p>چشم‌انداز کوتاه‌مدت بازار بر اساس آخرین تحلیل ورک‌فلو</p>
+            </div>
+            <span class="timeframe-badge" id="pred-timeframe-badge">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+              <span id="pred-timeframe">—</span>
+            </span>
+          </div>
+
+          <div class="prediction-detail-grid">
+            <div class="prediction-price-box">
+              <div class="prediction-price-item">
+                <span class="prediction-label">قیمت فعلی دلار</span>
+                <div class="prediction-num-row">
+                  <strong id="pred-actual-price" class="prediction-value">—</strong>
+                  <span class="prediction-unit">تومان</span>
+                </div>
+              </div>
+
+              <div class="prediction-connector" aria-hidden="true">
+                <span id="pred-delta-pill" class="prediction-delta-pill neutral">—</span>
+                <svg class="prediction-arrow-svg" width="28" height="16" viewBox="0 0 28 16" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M26 8H2M8 2L2 8l6 6"/></svg>
+              </div>
+
+              <div class="prediction-price-item">
+                <span class="prediction-label">قیمت پیش‌بینی‌شده</span>
+                <div class="prediction-num-row">
+                  <strong id="pred-predicted-price" class="prediction-value predicted">—</strong>
+                  <span class="prediction-unit">تومان</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="prediction-bottom-row">
+              <div class="prediction-reason-box">
+                <span class="prediction-meta-label">دلیل اصلی پیش‌بینی</span>
+                <p id="pred-main-reason" class="prediction-meta-value">—</p>
+              </div>
+
+              <div class="confidence-inline-box hidden" id="confidence-panel">
+                <div class="confidence-header-row">
+                  <span class="prediction-meta-label">درصد اطمینان تحلیل</span>
+                  <strong id="confidence-value" class="confidence-value">—</strong>
+                </div>
+                <div class="confidence-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="confidence-progressbar">
+                  <div id="confidence-bar-fill" class="confidence-bar-fill"></div>
+                </div>
+                <div class="confidence-bar-scale">
+                  <span>کم</span>
+                  <span>متوسط</span>
+                  <span>بالا</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Three-Scenario Analysis Panel -->
+        <article class="panel scenarios-panel hidden" id="scenarios-panel">
+          <div class="panel-head">
+            <div>
+              <h3>سناریوهای سه‌گانه بازار</h3>
+              <p>توزیع احتمال و اهداف قیمتی بر اساس مدل تحلیلی</p>
+            </div>
+            <div class="scenario-mix-bar" id="scenario-mix-bar" aria-label="توزیع احتمال سناریوها">
+              <span id="mix-bullish" class="mix-seg mix-bullish" style="width:0%"></span>
+              <span id="mix-neutral" class="mix-seg mix-neutral" style="width:0%"></span>
+              <span id="mix-bearish" class="mix-seg mix-bearish" style="width:0%"></span>
+            </div>
+          </div>
+
+          <div class="scenarios-grid" id="scenarios-grid">
+            <!-- Bullish Card -->
+            <div class="scenario-card scenario-bullish">
+              <div class="scenario-header">
+                <div class="scenario-title-group">
+                  <span class="scenario-icon-badge bullish">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M22 7l-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></svg>
+                  </span>
+                  <h4>سناریوی صعودی</h4>
+                </div>
+                <span id="prob-bullish-text" class="scenario-prob-pill bullish">—</span>
+              </div>
+              <div class="scenario-prob-bar"><div id="prob-bullish-fill" class="scenario-prob-fill bullish-fill" style="width:0%"></div></div>
+              <div class="scenario-target">
+                <span class="scenario-target-label">قیمت هدف</span>
+                <strong id="scenario-bullish-target">—</strong>
+              </div>
+              <p id="scenario-bullish-reason" class="scenario-reason">—</p>
+            </div>
+
+            <!-- Neutral Card -->
+            <div class="scenario-card scenario-neutral-card">
+              <div class="scenario-header">
+                <div class="scenario-title-group">
+                  <span class="scenario-icon-badge neutral">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 9h16M4 15h16"/></svg>
+                  </span>
+                  <h4>سناریوی خنثی</h4>
+                </div>
+                <span id="prob-neutral-text" class="scenario-prob-pill neutral">—</span>
+              </div>
+              <div class="scenario-prob-bar"><div id="prob-neutral-fill" class="scenario-prob-fill neutral-fill" style="width:0%"></div></div>
+              <div class="scenario-target">
+                <span class="scenario-target-label">بازه قیمتی</span>
+                <strong id="scenario-neutral-target">—</strong>
+              </div>
+              <p id="scenario-neutral-reason" class="scenario-reason">—</p>
+            </div>
+
+            <!-- Bearish Card -->
+            <div class="scenario-card scenario-bearish">
+              <div class="scenario-header">
+                <div class="scenario-title-group">
+                  <span class="scenario-icon-badge bearish">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M22 17l-8.5-8.5-5 5L2 7"/><path d="M16 17h6v-6"/></svg>
+                  </span>
+                  <h4>سناریوی نزولی</h4>
+                </div>
+                <span id="prob-bearish-text" class="scenario-prob-pill bearish">—</span>
+              </div>
+              <div class="scenario-prob-bar"><div id="prob-bearish-fill" class="scenario-prob-fill bearish-fill" style="width:0%"></div></div>
+              <div class="scenario-target">
+                <span class="scenario-target-label">قیمت هدف</span>
+                <strong id="scenario-bearish-target">—</strong>
+              </div>
+              <p id="scenario-bearish-reason" class="scenario-reason">—</p>
+            </div>
+          </div>
+        </article>
+
+        <!-- Prediction Accuracy Evaluation Panel -->
+        <article class="panel accuracy-panel hidden" id="accuracy-panel">
+          <div class="panel-head">
+            <div>
+              <h3>ارزیابی دقت پیش‌بینی‌های قبلی</h3>
+              <p>مقایسهٔ خودکار پیش‌بینی‌های ثبت‌شده با قیمت واقعی بعدی بازار</p>
+            </div>
+            <span id="accuracy-status-badge" class="source-chip">در انتظار داده</span>
+          </div>
+          <div id="accuracy-empty" class="empty-state hidden">هنوز پیش‌بینی قبلی برای مقایسه با قیمت واقعی بعدی ثبت نشده است. با دریافت بستهٔ بعدی، دقت پیش‌بینی فعلی محاسبه می‌شود.</div>
+          <div id="accuracy-content" class="hidden">
+            <div class="accuracy-metrics-grid">
+              <div class="accuracy-metric-card">
+                <span class="prediction-meta-label">میانگین دقت قیمتی</span>
+                <strong id="acc-avg-percent" class="accuracy-metric-value">—</strong>
+                <small id="acc-eval-count">از ۰ ارزیابی</small>
+              </div>
+              <div class="accuracy-metric-card">
+                <span class="prediction-meta-label">دقت تشخیص جهت بازار</span>
+                <strong id="acc-dir-rate" class="accuracy-metric-value">—</strong>
+                <small>نسبت پیش‌بینی درست روند صعود/نزول</small>
+              </div>
+              <div class="accuracy-metric-card">
+                <span class="prediction-meta-label">میانگین خطای مطلق</span>
+                <strong id="acc-mae" class="accuracy-metric-value">—</strong>
+                <small>اختلاف میانگین با قیمت واقعی (تومان)</small>
+              </div>
+            </div>
+            <div class="asset-table accuracy-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>زمان پیش‌بینی</th>
+                    <th>قیمت پیش‌بینی‌شده</th>
+                    <th>قیمت واقعی بعدی</th>
+                    <th>اختلاف</th>
+                    <th>دقت</th>
+                    <th>تشخیص جهت</th>
+                  </tr>
+                </thead>
+                <tbody id="accuracy-history-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+
         <div class="content-grid chart-full-width">
           <article class="panel chart-panel"><div class="panel-head"><div><h3>روند قیمت</h3><p id="chart-subtitle">پس از اتصال تاریخچه نمایش داده می‌شود</p></div><select id="chart-asset" aria-label="انتخاب دارایی"><option value="">انتخاب دارایی</option></select></div><div class="chart-wrap"><canvas id="price-chart" aria-label="نمودار قیمت"></canvas><div id="chart-empty" class="empty-state">برای نمایش نمودار، دادهٔ دارایی باید تاریخچه‌ای شامل زمان و قیمت داشته باشد.</div></div></article>
           
@@ -195,6 +377,6 @@
       <p class="auth-footnote">ورود موفق به‌تنهایی دسترسی مدیر نمی‌دهد. دسترسی مدیر فقط برای ایمیل مالک یا ایمیل‌هایی است که مالک تأیید کرده است.</p>
     </section>
   </div>
-  <script src="/assets/app.js?v=20261122-profile-disabled"></script>
+  <script src="/assets/app.js?v=20261130-prediction-scenarios"></script>
 </body>
 </html>
