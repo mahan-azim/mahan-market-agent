@@ -231,3 +231,9 @@ body[data-theme-mode="light"] .accuracy-metric-value{color:color-mix(in srgb,var
 @media(max-width:680px){.prediction-price-box{grid-template-columns:1fr;gap:14px;padding:18px}.prediction-arrow-svg{transform:rotate(-90deg)}.scenario-mix-bar{display:none}}
 @media(max-width:560px){.scenario-card{padding:14px}.prediction-value{font-size:26px}}
 @media(prefers-reduced-motion:reduce){.scenario-card,.stat-card,.confidence-bar-fill,.scenario-prob-fill,.mix-seg{transition:none;transform:none}}
+
+.theme-mode-choices{display:flex;flex-wrap:wrap;gap:.45rem}
+.theme-mode-choice{font:inherit;cursor:pointer;padding:.4rem .8rem;border:1px solid var(--border);border-radius:.6rem;background:var(--panel2);color:var(--text)}
+.theme-mode-choice[aria-pressed="true"]{border:2px solid currentColor;font-weight:700}
+.theme-mode-choice:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+#pred-observed-at{display:block;margin-top:.3rem}

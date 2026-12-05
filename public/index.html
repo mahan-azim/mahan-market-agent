@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#07111b">
   <title>ماهان مارکت ایجنت | پایش بازار</title>
   <link rel="icon" type="image/svg+xml" href="/assets/mahan-market-agent.svg">
-  <link rel="stylesheet" href="/assets/style.css?v=20261130-prediction-scenarios">
+  <link rel="stylesheet" href="/assets/style.css?v=20261205-visitor-controls">
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -67,11 +67,12 @@
           <div class="prediction-detail-grid">
             <div class="prediction-price-box">
               <div class="prediction-price-item">
-                <span class="prediction-label">قیمت فعلی دلار</span>
+                <span class="prediction-label">آخرین قیمت ثبت‌شدهٔ دلار</span>
                 <div class="prediction-num-row">
                   <strong id="pred-actual-price" class="prediction-value">—</strong>
                   <span class="prediction-unit">ریال</span>
                 </div>
+                <small class="muted" id="pred-observed-at">تاریخ مشاهدهٔ قیمت مشخص نیست</small>
               </div>
 
               <div class="prediction-connector" aria-hidden="true">
@@ -256,10 +257,10 @@
               <strong id="theme-mode-title">حالت تاریک</strong>
               <p id="theme-mode-description">پس‌زمینهٔ تیره برای استفاده در محیط کم‌نور</p>
             </div>
-            <label class="theme-switch" for="theme-mode-toggle">
-              <input id="theme-mode-toggle" type="checkbox" role="switch" aria-label="فعال‌کردن حالت روشن">
-              <span class="theme-switch-track" aria-hidden="true"></span>
-            </label>
+            <div class="theme-mode-choices" role="group" aria-label="حالت نمایش">
+              <button type="button" class="theme-mode-choice" data-theme-mode-choice="light" aria-pressed="false">روشن</button>
+              <button type="button" class="theme-mode-choice" data-theme-mode-choice="dark" aria-pressed="true">تاریک</button>
+            </div>
           </div>
         </article>
 
@@ -377,6 +378,6 @@
       <p class="auth-footnote">ورود موفق به‌تنهایی دسترسی مدیر نمی‌دهد. دسترسی مدیر فقط برای ایمیل مالک یا ایمیل‌هایی است که مالک تأیید کرده است.</p>
     </section>
   </div>
-  <script src="/assets/app.js?v=20261205-market-fields"></script>
+  <script src="/assets/app.js?v=20261205-visitor-controls"></script>
 </body>
 </html>

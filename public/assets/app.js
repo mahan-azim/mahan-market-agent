@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   const $ = (s) => document.querySelector(s);
-  const state = { payload: null, chart: null, selectedAsset: "", authClient: null, authConfigured: false, currentUser: null, isAdmin: false, isOwner: false, otpTarget: null, workflowEnabled: null };
+  const state = { payload: null, chart: null, selectedAsset: null, authClient: null, authConfigured: false, currentUser: null, isAdmin: false, isOwner: false, otpTarget: null, workflowEnabled: null };
 
   const themeSettings = { mode: "dark", color: "#00ffc4" };
   const themeStorageKey = "mahan-market-agent-theme";
@@ -29,8 +29,10 @@
     root.style.setProperty("--blue", `color-mix(in srgb, ${themeSettings.color} 76%, white)`);
     root.style.setProperty("--theme-accent", themeSettings.color);
     const isLight = themeSettings.mode === "light";
-    const toggle = $("#theme-mode-toggle");
-    if (toggle) toggle.checked = isLight;
+    document.querySelectorAll("[data-theme-mode-choice]").forEach(button => {
+      const selected = button.dataset.themeModeChoice === themeSettings.mode;
+      button.setAttribute("aria-pressed", String(selected));
+    });
     const title = $("#theme-mode-title");
     const description = $("#theme-mode-description");
     const badge = $("#theme-mode-badge");
@@ -51,7 +53,7 @@
     if (persist) {
       try { localStorage.setItem(themeStorageKey, JSON.stringify(themeSettings)); } catch (error) { console.warn("Theme preferences could not be saved:", error); }
     }
-    if (state.payload && state.selectedAsset !== "") {
+    if (state.payload && state.selectedAsset !== null && state.selectedAsset !== "") {
       const index = Number(state.selectedAsset);
       if (Number.isInteger(index)) renderChart(state.payload.assets?.[index] || null);
     }
@@ -66,11 +68,11 @@
       themeSettings.color = "#00ffc4";
     }
     applyThemeSettings(false);
-    $("#theme-mode-toggle")?.addEventListener("change", event => {
-      themeSettings.mode = event.currentTarget.checked ? "light" : "dark";
+    document.querySelectorAll("[data-theme-mode-choice]").forEach(button => button.addEventListener("click", event => {
+      themeSettings.mode = event.currentTarget.dataset.themeModeChoice === "light" ? "light" : "dark";
       applyThemeSettings();
       setThemeMessage(themeSettings.mode === "light" ? "حالت روشن فعال شد." : "حالت تاریک فعال شد.");
-    });
+    }));
     document.querySelectorAll("[data-theme-color]").forEach(button => button.addEventListener("click", () => {
       themeSettings.color = normalizeHexColor(button.dataset.themeColor) || "#00ffc4";
       applyThemeSettings();
@@ -195,6 +197,14 @@
     const d = new Date(value);
     return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString("fa-IR");
   }
+  function observedPriceText(value) {
+    if (!value) return "تاریخ مشاهدهٔ قیمت مشخص نیست";
+    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(String(value));
+    const time = new Date(dateOnly ? String(value) + "T00:00:00Z" : value);
+    if (!Number.isFinite(time.getTime())) return "تاریخ مشاهدهٔ قیمت مشخص نیست";
+    const opts = dateOnly ? {dateStyle:"medium",timeZone:"UTC"} : {dateStyle:"medium",timeStyle:"short"};
+    return "مشاهدهٔ قیمت: " + new Intl.DateTimeFormat("fa-IR",opts).format(time);
+  }
   function changeClass(v) {
     const n = Number(v);
     return !Number.isFinite(n) || n === 0 ? "neutral" : n > 0 ? "positive" : "negative";
@@ -222,6 +232,7 @@
   function renderChart(asset) {
     const canvas = $("#price-chart");
     const empty = $("#chart-empty");
+    $("#chart-subtitle").textContent = asset ? "قیمت‌های ثبت‌شده برای دارایی انتخابی" : "برای دیدن تاریخچه، یک دارایی انتخاب کنید";
     if (state.chart) { state.chart.destroy(); state.chart = null; }
     const points = asset?.history || [];
     const parsed = points.map((p, i) => typeof p === "number" ? {label:String(i + 1), value:p} :
@@ -267,9 +278,9 @@
     const sources = Object.entries(d.sources);
     $("#sources-list").innerHTML = sources.length ? sources.map(([k,v])=>`<span class="source-chip">${escapeHtml(k)}: ${escapeHtml(typeof v === "boolean" ? (v ? "فعال" : "غیرفعال") : typeof v === "object" ? JSON.stringify(v) : v)}</span>`).join("") : "اطلاعات منبع در دسترس نیست.";
     const select = $("#chart-asset");
-    const previous = state.selectedAsset || select.value;
+    const previous = state.selectedAsset;
     select.innerHTML = '<option value="">انتخاب دارایی</option>' + d.assets.map((a,i)=>`<option value="${i}">${escapeHtml(a.name)} (${escapeHtml(a.symbol)})</option>`).join("");
-    const selectedIndex = previous !== "" && Number(previous) < d.assets.length ? previous : (d.assets.length ? "0" : "");
+    const selectedIndex = previous === "" ? "" : previous !== null && Number(previous) < d.assets.length ? previous : (d.assets.length ? "0" : "");
     select.value = selectedIndex;
     state.selectedAsset = selectedIndex;
     renderChart(selectedIndex !== "" ? d.assets[Number(selectedIndex)] : null);
@@ -282,6 +293,7 @@
     if (dollar && (dollar.actual_price != null || dollar.predicted_price != null)) {
       predPanel.classList.remove("hidden");
       $("#pred-actual-price").textContent = dollar.actual_price != null ? money(dollar.actual_price) : "—";
+      $("#pred-observed-at").textContent = observedPriceText(dollar.observed_at ?? dollar.actual_observed_at);
       $("#pred-predicted-price").textContent = dollar.predicted_price != null ? money(dollar.predicted_price) : "—";
       $("#pred-timeframe").textContent = safeText(dollar.prediction_timeframe, "مشخص نشده");
       $("#pred-main-reason").textContent = safeText(dollar.main_reason, "دلیلی ارائه نشده");
@@ -744,22 +756,43 @@
   $("#admin-refresh").addEventListener("click", loadAdminPanel);
   loadAuthConfig();
 
-  document.querySelectorAll("[data-view]").forEach(link => link.addEventListener("click", event => {
-    event.preventDefault(); const view = link.dataset.view;
-    if (view === "admin" && !state.isAdmin) return;
-    if (view === "profile") return; // Coming soon: visible menu label, disabled navigation.
-    document.querySelectorAll(".view").forEach(el=>el.classList.toggle("active", el.id === `view-${view}`));
-    document.querySelectorAll(".nav-link").forEach(el=>el.classList.toggle("active", el.dataset.view === view));
-    const titles = {dashboard:"نمای کلی بازار",settings:"تنظیمات",profile:"پروفایل (به‌زودی)",assets:"تنظیمات",news:"اخبار بازار",analysis:"تحلیل ورک‌فلو",admin:"پنل مدیریت"};
-    $("#page-title").textContent = titles[view] || "ماهان مارکت ایجنت";
-    history.replaceState(null,"",`#${view}`);
-  }));
-  $("#refresh-btn").addEventListener("click", refresh);
-  $("#chart-asset").addEventListener("change", e => {state.selectedAsset=e.target.value; renderChart(state.payload?.assets?.[Number(e.target.value)]);});
-  const initialView = location.hash.slice(1);
-  if (["dashboard","settings","assets","news","analysis"].includes(initialView)) {
-    document.querySelector(`[data-view="${initialView}"]`)?.click();
+  const publicViewTitles = {dashboard:"نمای کلی بازار",settings:"تنظیمات",news:"اخبار بازار"};
+  const routeViewTitles = {...publicViewTitles, admin:"پنل مدیریت"};
+  function showView(requested) {
+    const view = Object.hasOwn(routeViewTitles, requested) && (requested !== "admin" || state.isAdmin)
+      ? requested : "dashboard";
+    document.querySelectorAll(".view").forEach(el => el.classList.toggle("active", el.id === `view-${view}`));
+    document.querySelectorAll(".nav-link").forEach(el => {
+      const current = el.dataset.view === view;
+      el.classList.toggle("active", current);
+      if (current) el.setAttribute("aria-current", "page");
+      else el.removeAttribute("aria-current");
+    });
+    $("#page-title").textContent = routeViewTitles[view];
   }
+  function showCurrentView() {
+    showView(location.hash.slice(1));
+  }
+  document.querySelectorAll("[data-view]").forEach(link => link.addEventListener("click", event => {
+    const view = link.dataset.view;
+    if (view === "profile" || (view === "admin" && !state.isAdmin)) {
+      event.preventDefault();
+      return;
+    }
+    if (event.defaultPrevented || event.button > 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (!Object.hasOwn(routeViewTitles, view)) return;
+    event.preventDefault();
+    if (location.hash !== `#${view}`) history.pushState(null, "", `#${view}`);
+    showView(view);
+  }));
+  window.addEventListener("popstate", showCurrentView);
+  window.addEventListener("hashchange", showCurrentView);
+  $("#refresh-btn").addEventListener("click", refresh);
+  $("#chart-asset").addEventListener("change", e => {
+    state.selectedAsset = e.target.value;
+    renderChart(e.target.value === "" ? null : state.payload?.assets?.[Number(e.target.value)]);
+  });
+  showCurrentView();
   initializeThemeSettings();
   refresh();
 })();
