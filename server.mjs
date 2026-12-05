@@ -16,6 +16,7 @@ const MAX_ASSETS = 200;
 const MAX_NEWS = 500;
 const MAX_HISTORY_POINTS = 500;
 const MAX_PREDICTION_HISTORY = 50;
+const MAX_PENDING_PREDICTIONS = 5000;
 const JSON_HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
   'Cache-Control': 'no-store, max-age=0',
@@ -123,7 +124,7 @@ function symbolOf(asset) {
 }
 
 function numericPrice(asset) {
-  const value = asset?.price ?? asset?.value ?? asset?.last_price ?? asset?.last ?? asset?.current_price ?? asset?.close;
+  const value = asset?.actual_price ?? asset?.current_price ?? asset?.price ?? asset?.value ?? asset?.last_price ?? asset?.last ?? asset?.current_price ?? asset?.close;
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (typeof value !== 'string') return null;
   const parsed = Number(value.replace(/[,_\s٬،]/g, ''));
@@ -154,7 +155,14 @@ function attachHistory(incomingAssets, previousAssets, receivedAt) {
       ...(Array.isArray(asset.history) ? asset.history : [])
     ].map(pointOf).filter(Boolean);
     const currentPrice = numericPrice(asset);
-    if (currentPrice !== null) oldPoints.push({ time: receivedAt, price: currentPrice });
+    const observed = marketDate(asset.observed_at ?? asset.actual_observed_at);
+    if (currentPrice !== null) {
+      // Preserve source timestamps; don't add repeat samples for a stale undated quote.
+      const last = oldPoints.at(-1);
+      if (observed !== null || !last || last.price !== currentPrice) {
+        oldPoints.push({ time: observed === null ? receivedAt : new Date(observed).toISOString(), price: currentPrice });
+      }
+    }
     const unique = new Map();
     for (const point of oldPoints) unique.set(`${point.time}|${point.price}`, point);
     const history = [...unique.values()].sort((a, b) => {
@@ -166,36 +174,38 @@ function attachHistory(incomingAssets, previousAssets, receivedAt) {
   });
 }
 
-function evaluateAndRecordPredictions(previousHistory, previousLatest, finalActualPrice, finalPredictedPrice, timeframe, receivedAt, generatedAt) {
-  const history = Array.isArray(previousHistory) ? previousHistory.map(item => ({ ...item })) : [];
+function marketDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(value)) return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : null;
+}
 
-  // Seed from previousLatest if predictionHistory was not yet initialized.
-  if (!history.length && previousLatest) {
-    const prevPred = Number(previousLatest.dollar?.predicted_price ?? previousLatest.forecasts?.[0]?.predicted_price);
-    const prevAct = Number(previousLatest.dollar?.actual_price ?? previousLatest.forecasts?.[0]?.current_price);
-    if (Number.isFinite(prevPred) && prevPred > 0) {
-      history.push({
-        predicted_at: previousLatest.generated_at || previousLatest.received_at || receivedAt,
-        timeframe: previousLatest.dollar?.prediction_timeframe || null,
-        actual_price_at_prediction: Number.isFinite(prevAct) ? prevAct : null,
-        predicted_price: prevPred,
-        evaluated: false,
-        resolved_at: null,
-        actual_price_later: null,
-        error_toman: null,
-        error_percent: null,
-        accuracy_percent: null,
-        direction_correct: null
-      });
-    }
-  }
+function forecastDue(value, timeframe, predictedAt) {
+  const direct = marketDate(value) ?? marketDate(timeframe);
+  if (direct !== null) return direct >= predictedAt ? direct : null;
+  // Only parse an unambiguous single English duration. Free-form horizons need target_at.
+  const rel = /^\s*(\d{1,3})\s+(day|week)s?\s*$/i.exec(timeframe || '');
+  if (!rel || Number(rel[1]) < 1) return null;
+  return predictedAt + Number(rel[1]) * (rel[2].toLowerCase() === 'week' ? 7 : 1) * 86400000;
+}
+
+function evaluateAndRecordPredictions(previousHistory, finalActualPrice, finalPredictedPrice, timeframe, receivedAt, generatedAt, observedAt, targetAt) {
+  const history = Array.isArray(previousHistory) ? previousHistory.map(item => ({ ...item })) : [];
+  const observed = marketDate(observedAt);
+  const receipt = Date.parse(receivedAt);
+  const generated = marketDate(generatedAt);
+  const issued = Math.max(receipt, generated ?? receipt);
+  const due = forecastDue(targetAt, timeframe, issued);
 
   // Evaluate any pending predictions against the newly arrived actual price.
-  if (finalActualPrice !== null && Number.isFinite(finalActualPrice) && finalActualPrice > 0) {
+  if (observed !== null && observed <= receipt && Number.isFinite(finalActualPrice) && finalActualPrice > 0) {
     for (const entry of history) {
       if (entry.evaluated || !Number.isFinite(entry.predicted_price) || entry.predicted_price <= 0) continue;
-      const errorToman = Math.abs(finalActualPrice - entry.predicted_price);
-      const errorPercent = Number(((errorToman / entry.predicted_price) * 100).toFixed(2));
+      const target = marketDate(entry.target_at);
+      const made = marketDate(entry.predicted_at);
+      if (target === null || made === null || observed < target || observed <= made) continue;
+      const errorRial = Math.abs(finalActualPrice - entry.predicted_price);
+      const errorPercent = Number(((errorRial / finalActualPrice) * 100).toFixed(2));
       const accuracyPercent = Number(Math.max(0, Math.min(100, 100 - errorPercent)).toFixed(2));
       let directionCorrect = null;
       if (entry.actual_price_at_prediction != null && Number.isFinite(entry.actual_price_at_prediction)) {
@@ -206,7 +216,8 @@ function evaluateAndRecordPredictions(previousHistory, previousLatest, finalActu
       entry.evaluated = true;
       entry.resolved_at = receivedAt;
       entry.actual_price_later = finalActualPrice;
-      entry.error_toman = Math.round(errorToman);
+      entry.error_rial = Math.round(errorRial);
+      entry.actual_observed_at = new Date(observed).toISOString();
       entry.error_percent = errorPercent;
       entry.accuracy_percent = accuracyPercent;
       entry.direction_correct = directionCorrect;
@@ -214,29 +225,36 @@ function evaluateAndRecordPredictions(previousHistory, previousLatest, finalActu
   }
 
   // Record the new prediction as pending for future evaluation.
-  if (finalPredictedPrice !== null && Number.isFinite(finalPredictedPrice) && finalPredictedPrice > 0) {
-    history.push({
-      predicted_at: generatedAt || receivedAt,
+  if (due !== null && Number.isFinite(finalPredictedPrice) && finalPredictedPrice > 0) {
+    const target = new Date(due).toISOString();
+    if (!history.some(x => !x.evaluated && x.target_at === target && x.predicted_price === finalPredictedPrice)) history.push({
+      predicted_at: new Date(issued).toISOString(),
+      target_at: target,
       timeframe: timeframe || null,
       actual_price_at_prediction: finalActualPrice !== null && Number.isFinite(finalActualPrice) ? finalActualPrice : null,
       predicted_price: finalPredictedPrice,
       evaluated: false,
       resolved_at: null,
       actual_price_later: null,
-      error_toman: null,
+      error_rial: null,
       error_percent: null,
       accuracy_percent: null,
       direction_correct: null
     });
   }
 
-  return history.slice(-MAX_PREDICTION_HISTORY);
+  const verified = history.filter(x => x.evaluated && x.target_at && x.actual_observed_at);
+  const pending = history.filter(x => !x.evaluated && x.target_at);
+  // Retain legacy entries, but don't include prior scores without a verified observation time.
+  const legacy = history.filter(x => !x.target_at).slice(-MAX_PREDICTION_HISTORY);
+  return [...legacy, ...verified.slice(-MAX_PREDICTION_HISTORY), ...pending.slice(-MAX_PENDING_PREDICTIONS)];
+
 }
 
 function summarizePredictionAccuracy(predictionHistory) {
   const list = Array.isArray(predictionHistory) ? predictionHistory : [];
-  const evaluated = list.filter(item => item && item.evaluated === true && Number.isFinite(item.accuracy_percent));
-  const pendingCount = list.length - evaluated.length;
+  const evaluated = list.filter(item => item?.evaluated === true && item.target_at && item.actual_observed_at && Number.isFinite(item.accuracy_percent));
+  const pendingCount = list.filter(item => item && !item.evaluated && item.target_at).length;
   if (!evaluated.length) {
     return {
       total_evaluated: 0,
@@ -249,7 +267,7 @@ function summarizePredictionAccuracy(predictionHistory) {
     };
   }
   const avgAccuracy = Number((evaluated.reduce((sum, item) => sum + item.accuracy_percent, 0) / evaluated.length).toFixed(2));
-  const mae = Math.round(evaluated.reduce((sum, item) => sum + (Number(item.error_toman) || 0), 0) / evaluated.length);
+  const mae = Math.round(evaluated.reduce((sum, item) => sum + (Number(item.error_rial) || 0), 0) / evaluated.length);
   const withDir = evaluated.filter(item => typeof item.direction_correct === 'boolean');
   const dirHitRate = withDir.length
     ? Number(((withDir.filter(item => item.direction_correct).length / withDir.length) * 100).toFixed(1))
@@ -646,12 +664,13 @@ async function publish(req, res) {
       const generatedAt = payload.generated_at ?? payload.updated_at ?? receivedAt;
       const nextPredictionHistory = evaluateAndRecordPredictions(
         state.predictionHistory,
-        previous,
         finalActualPrice,
         finalPredictedPrice,
         publicPacket.dollar?.prediction_timeframe || null,
         receivedAt,
-        generatedAt
+        generatedAt,
+        dollarBody?.observed_at ?? incomingAssets.find(a => symbolOf(a).toUpperCase() === 'USD' && numericPrice(a) === finalActualPrice)?.observed_at,
+        dollarBody?.target_at
       );
       const nextLatest = {
         ...(previous && typeof previous === 'object' ? previous : {}),
