@@ -115,36 +115,53 @@
       const p = assets || {};
       assets = Object.entries(p).map(([symbol, value]) => typeof value === "object" ? {symbol, ...value} : {symbol, price:value});
     }
-    assets = assets.map((a) => ({
-      symbol: safeText(pick(a, ["symbol", "slug", "code", "id"]), "—"),
-      name: safeText(pick(a, ["name", "title", "label"]), pick(a, ["symbol", "slug", "code"], "دارایی")),
-      price: pick(a, ["price", "value", "last", "last_price"]),
-      unit: safeText(pick(a, ["unit", "currency_unit"]), ""),
-      change: pick(a, ["change_percent", "change", "percent_change", "changePercentage"]),
-      history: Array.isArray(a.history) ? a.history : Array.isArray(a.spark) ? a.spark : []
-    }));
+    const dollar = data.dollar && typeof data.dollar === "object" ? data.dollar : null;
+    const usdNames = /^(USD|DOLLAR|US DOLLAR|دلار آمریکا|دلار آزاد)$/i;
+    const isUsd = (symbol, name) => usdNames.test(symbol) || usdNames.test(name);
+    assets = assets.filter(a => a && typeof a === "object").map(a => {
+      const symbol = safeText(pick(a, ["symbol", "slug", "code", "id"]), "—");
+      const label = safeText(pick(a, ["name_fa", "name", "title", "label"]), symbol);
+      const isDollar = isUsd(symbol, label) && !["USDT", "USDC"].includes(symbol.toUpperCase());
+      const fallback = isDollar ? dollar : null;
+      const price = pick(a, ["actual_price", "current_price", "price", "value", "last", "last_price"], fallback?.actual_price);
+      return {
+        symbol,
+        name: isDollar && !/[\u0600-\u06ff]/.test(label) ? "دلار آمریکا" : label,
+        price,
+        past: pick(a, ["previous_price", "past_price"], fallback?.previous_price),
+        predicted: Object.hasOwn(a, "predicted_price") ? a.predicted_price : (a.forecast_price ?? fallback?.predicted_price),
+        timeframe: pick(a, ["target_at", "prediction_timeframe"], fallback?.target_at ?? fallback?.prediction_timeframe),
+        priority: pick(a, ["impact_priority", "priority", "market_impact"], fallback?.impact_priority),
+        unit: safeText(pick(a, ["unit", "currency_unit"]), ""),
+        change: pick(a, ["change_percent", "change", "percent_change", "changePercentage"]),
+        history: Array.isArray(a.history) ? a.history : Array.isArray(a.spark) ? a.spark : []
+      };
+    });
+    if (dollar && !assets.some(a => isUsd(a.symbol, a.name)) && [dollar.previous_price, dollar.actual_price, dollar.predicted_price].some(v => v != null)) {
+      assets.push({symbol:"USD", name:"دلار آمریکا", price:dollar.actual_price, past:dollar.previous_price,
+        predicted:dollar.predicted_price, priority:dollar.impact_priority, timeframe:dollar.target_at ?? dollar.prediction_timeframe, history:[]});
+    }
     let forecasts = pick(data, ["forecasts", "predictions", "forecast", "price_predictions"], []);
     if (!Array.isArray(forecasts)) forecasts = [];
-    forecasts = forecasts.map(f => ({
+    forecasts = forecasts.filter(f => f && typeof f === "object").map(f => ({
+      symbol: safeText(pick(f, ["symbol", "asset", "code"]), ""),
       name: safeText(pick(f, ["name", "asset_name", "title", "symbol", "asset"]), "—"),
       past: pick(f, ["past_price", "previous_price", "price_past", "price_before"]),
-      current: pick(f, ["current_price", "price", "latest_price"]),
+      current: pick(f, ["actual_price", "current_price", "price", "latest_price"]),
       predicted: pick(f, ["predicted_price", "forecast_price", "price_prediction", "target_price"]),
-      priority: safeText(pick(f, ["priority", "market_impact", "impact", "importance"]), "—")
+      priority: pick(f, ["impact_priority", "priority", "market_impact", "impact", "importance"])
     }));
     let news = pick(data, ["news", "articles", "latest_news"], []);
     if (!Array.isArray(news)) news = [];
     news = news.map(n => ({
-      title: safeText(pick(n, ["title", "headline"]), "خبر بدون عنوان"),
+      title: safeText(pick(n, ["title_fa", "title", "headline"]), "خبر بدون عنوان"),
       url: pick(n, ["url", "link"]),
       source: safeText(pick(n, ["source", "publisher"]), "منبع نامشخص"),
       published_at: pick(n, ["published_at", "publishedAt", "published", "time_published"]),
-      description: pick(n, ["description", "summary", "snippet"])
+      description: pick(n, ["summary_fa", "description_fa", "description", "summary", "snippet"])
     }));
     let analysis = pick(data, ["analysis", "output", "report", "ai_analysis"], "");
     if (analysis && typeof analysis === "object") analysis = pick(analysis, ["output", "text", "content"], JSON.stringify(analysis, null, 2));
-    // Extract dollar prediction object (new format, backward compatible).
-    const dollar = data.dollar && typeof data.dollar === "object" ? data.dollar : null;
     // Extract structured analysis data (confidence, scenarios).
     let analysisData = data.analysis_data && typeof data.analysis_data === "object" ? data.analysis_data : null;
     // Fallback: if analysis is an object with confidence_percent or scenarios, use it directly.
@@ -160,10 +177,18 @@
     };
   }
   function marketTableRows(data) {
-    // Always display received prices, even if n8n has not sent separate forecasts.
-    return data.forecasts.length ? data.forecasts : data.assets.map(asset => ({
-      name: asset.name, past: null, current: asset.price, predicted: null, priority: "—"
-    }));
+    const key = row => /^(USD|DOLLAR|US DOLLAR|دلار آمریکا|دلار آزاد)$/i.test(row.symbol || row.name)
+      ? "USD" : (row.symbol || row.name).trim().toUpperCase();
+    const rows = new Map(data.forecasts.map(row => [key(row), row]));
+    for (const asset of data.assets) {
+      const id = key(asset);
+      const legacy = rows.get(id);
+      rows.set(id, {name:asset.name, past:asset.past ?? legacy?.past,
+        current:asset.price ?? legacy?.current, predicted:asset.predicted !== undefined ? asset.predicted : legacy?.predicted,
+        priority:asset.priority ?? legacy?.priority});
+    }
+    const rank = v => Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : Infinity;
+    return [...rows.values()].sort((a,b) => rank(a.priority) - rank(b.priority));
   }
   function dateText(value) {
     if (!value) return "زمان نامشخص";
@@ -202,11 +227,27 @@
     const parsed = points.map((p, i) => typeof p === "number" ? {label:String(i + 1), value:p} :
       Array.isArray(p) ? {label:String(p[0] ?? i + 1), value:Number(p[1])} :
       {label:String(p.time ?? p.timestamp ?? p.date ?? i + 1), value:Number(p.price ?? p.value)}).filter(p => Number.isFinite(p.value));
-    if (!asset || parsed.length < 2 || typeof Chart === "undefined") {
+    const guess = asset?.predicted == null || asset.predicted === "" ? null : Number(String(asset.predicted).replaceAll(",", ""));
+    const actual = asset?.price == null || asset.price === "" ? null : Number(String(asset.price).replaceAll(",", ""));
+    if (Number.isFinite(actual) && parsed.at(-1)?.value !== actual) parsed.push({label:"قیمت فعلی", value:actual});
+    const canForecast = Number.isFinite(guess) && parsed.length > 0;
+    if (!asset || (parsed.length < 2 && !canForecast) || typeof Chart === "undefined") {
       canvas.classList.add("hidden"); empty.classList.remove("hidden"); return;
     }
     canvas.classList.remove("hidden"); empty.classList.add("hidden");
-    state.chart = new Chart(canvas, {type:"line", data:{labels:parsed.map(p=>p.label),datasets:[{label:asset.name,data:parsed.map(p=>p.value),borderColor:themeSettings.color,backgroundColor:hexToRgba(themeSettings.color,0.12),fill:true,tension:.3,pointRadius:1.5,borderWidth:2}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{x:{ticks:{color:"#8299a8",maxTicksLimit:6},grid:{color:"rgba(130,153,168,.08)"}},y:{ticks:{color:"#8299a8"},grid:{color:"rgba(130,153,168,.1)"}}}}});
+    const labels = parsed.map(p => p.label);
+    const actualValues = parsed.map(p => p.value);
+    const datasets = [{label:"قیمت واقعی", data:actualValues, borderColor:themeSettings.color,
+      backgroundColor:hexToRgba(themeSettings.color,0.12), fill:true, tension:.3, pointRadius:2, borderWidth:2}];
+    if (canForecast) {
+      labels.push(asset.timeframe ? `پیش‌بینی (${asset.timeframe})` : "پیش‌بینی");
+      datasets.push({label:"برآورد غیرقطعی", data:[...actualValues.slice(0,-1).map(() => null), actualValues.at(-1), guess],
+        borderColor:"#f6a844", borderDash:[6,5], fill:false, pointRadius:3, borderWidth:2});
+      actualValues.push(null);
+    }
+    state.chart = new Chart(canvas, { type:"line", data:{labels,datasets},
+      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:true}},
+        scales:{x:{ticks:{color:"#8299a8",maxTicksLimit:6}},y:{ticks:{color:"#8299a8"}}}} });
   }
   function render(raw) {
     const d = normalize(raw); state.payload = d;
@@ -217,7 +258,7 @@
     $("#news-count").textContent = money(d.news.length);
     $("#data-age").textContent = d.received_at ? dateText(d.received_at) : "—";
     const tableRows = marketTableRows(d);
-    $("#forecast-table").innerHTML = tableRows.length ? `<table><thead><tr><th>اسم</th><th>قیمت گذشته</th><th>قیمت فعلی</th><th>قیمت پیش‌بینی‌شده</th><th>اولویت تأثیر در بازار</th></tr></thead><tbody>${tableRows.map(f=>`<tr><td>${escapeHtml(f.name)}</td><td>${escapeHtml(f.past == null || f.past === "" ? "داده موجود نیست" : money(f.past))}</td><td>${escapeHtml(f.current == null || f.current === "" ? "داده موجود نیست" : money(f.current))}</td><td>${escapeHtml(f.predicted == null || f.predicted === "" ? "داده موجود نیست" : money(f.predicted))}</td><td>${escapeHtml(f.priority || "داده موجود نیست")}</td></tr>`).join("")}</tbody></table>` : '<div class="empty-state">هنوز اطلاعات قیمت یا پیش‌بینی از n8n دریافت نشده است.</div>';
+    $("#forecast-table").innerHTML = tableRows.length ? `<table><thead><tr><th>اسم</th><th>قیمت گذشته</th><th>قیمت فعلی</th><th>قیمت پیش‌بینی‌شده</th><th title="رتبه بین ارزهای پوشش‌داده‌شده، نه رتبه جهانی">اولویت تأثیر در بازار</th></tr></thead><tbody>${tableRows.map(f=>`<tr><td>${escapeHtml(f.name)}</td><td>${escapeHtml(f.past == null || f.past === "" ? "داده موجود نیست" : money(f.past))}</td><td>${escapeHtml(f.current == null || f.current === "" ? "داده موجود نیست" : money(f.current))}</td><td>${escapeHtml(f.predicted == null || f.predicted === "" ? "داده موجود نیست" : money(f.predicted))}</td><td>${escapeHtml(f.priority == null || f.priority === "" ? "رتبه اعلام نشده" : money(f.priority))}</td></tr>`).join("")}</tbody></table>` : '<div class="empty-state">هنوز اطلاعات قیمت یا پیش‌بینی از n8n دریافت نشده است.</div>';
     $("#latest-news").innerHTML = renderNews(d.news, 4);
     $("#all-news").innerHTML = renderNews(d.news);
     $("#analysis-output").textContent = d.analysis || "تحلیلی در پاسخ API وجود ندارد. فیلد analysis یا output را به پاسخ اضافه کنید.";
@@ -247,7 +288,7 @@
       const deltaPill = $("#pred-delta-pill");
       const actualNum = Number(dollar.actual_price);
       const predNum = Number(dollar.predicted_price);
-      if (Number.isFinite(actualNum) && Number.isFinite(predNum) && actualNum > 0) {
+      if (dollar.actual_price != null && dollar.predicted_price != null && Number.isFinite(actualNum) && Number.isFinite(predNum) && actualNum > 0) {
         const pct = ((predNum - actualNum) / actualNum) * 100;
         deltaPill.textContent = `${pct > 0 ? "+" : ""}${new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 2 }).format(pct)}٪`;
         deltaPill.className = `prediction-delta-pill ${pct > 0 ? "positive" : pct < 0 ? "negative" : "neutral"}`;
@@ -288,19 +329,19 @@
       const bull = sc.bullish || {};
       $("#prob-bullish-fill").style.width = Math.min(100, bullProb) + "%";
       $("#prob-bullish-text").textContent = bull.probability != null ? new Intl.NumberFormat("fa-IR").format(bull.probability) + "٪" : "—";
-      $("#scenario-bullish-target").textContent = bull.target_price != null ? money(bull.target_price) + " تومان" : "—";
+      $("#scenario-bullish-target").textContent = bull.target_price != null ? money(bull.target_price) + " ریال" : "—";
       $("#scenario-bullish-reason").textContent = safeText(bull.reason, "دلیلی ارائه نشده");
       // Bearish
       const bear = sc.bearish || {};
       $("#prob-bearish-fill").style.width = Math.min(100, bearProb) + "%";
       $("#prob-bearish-text").textContent = bear.probability != null ? new Intl.NumberFormat("fa-IR").format(bear.probability) + "٪" : "—";
-      $("#scenario-bearish-target").textContent = bear.target_price != null ? money(bear.target_price) + " تومان" : "—";
+      $("#scenario-bearish-target").textContent = bear.target_price != null ? money(bear.target_price) + " ریال" : "—";
       $("#scenario-bearish-reason").textContent = safeText(bear.reason, "دلیلی ارائه نشده");
       // Neutral
       const neut = sc.neutral || {};
       $("#prob-neutral-fill").style.width = Math.min(100, neutProb) + "%";
       $("#prob-neutral-text").textContent = neut.probability != null ? new Intl.NumberFormat("fa-IR").format(neut.probability) + "٪" : "—";
-      $("#scenario-neutral-target").textContent = safeText(neut.price_range, neut.target_price != null ? money(neut.target_price) + " تومان" : "—");
+      $("#scenario-neutral-target").textContent = safeText(neut.price_range, neut.target_price != null ? money(neut.target_price) + " ریال" : "—");
       $("#scenario-neutral-reason").textContent = safeText(neut.reason, "دلیلی ارائه نشده");
     } else {
       scenPanel.classList.add("hidden");
@@ -338,7 +379,7 @@
             <td>${escapeHtml(dateText(item.predicted_at))}</td>
             <td class="num-cell">${escapeHtml(money(item.predicted_price))}</td>
             <td class="num-cell">${escapeHtml(money(item.actual_price_later))}</td>
-            <td class="num-cell">${escapeHtml(money(item.error_toman))}</td>
+            <td class="num-cell">${escapeHtml(money(item.error_rial))}</td>
             <td class="num-cell"><strong>${escapeHtml(accVal)}</strong></td>
             <td>${dirBadge}</td>
           </tr>`;
@@ -346,7 +387,10 @@
       } else {
         $("#accuracy-empty").classList.remove("hidden");
         $("#accuracy-content").classList.add("hidden");
-        badge.textContent = acc?.pending_count ? `${money(acc.pending_count)} پیش‌بینی در انتظار ارزیابی` : "در انتظار داده بعدی";
+        badge.textContent = acc?.pending_count ? `${money(acc.pending_count)} پیش‌بینی در انتظار ارزیابی` : "پیش‌بینی قابل ارزیابی ثبت نشده";
+        $("#accuracy-empty").textContent = acc?.pending_count
+          ? "برای ارزیابی، قیمت واقعی با تاریخ منبع در موعد پیش‌بینی یا بعد از آن لازم است."
+          : "برای شروع ارزیابی، یک پیش‌بینی عددی با موعد مشخص لازم است.";
         badge.className = "source-chip status-warn";
       }
     } else {
