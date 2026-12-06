@@ -256,9 +256,33 @@
         borderColor:"#f6a844", borderDash:[6,5], fill:false, pointRadius:3, borderWidth:2});
       actualValues.push(null);
     }
-    state.chart = new Chart(canvas, { type:"line", data:{labels,datasets},
-      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:true}},
-        scales:{x:{ticks:{color:"#8299a8",maxTicksLimit:6}},y:{ticks:{color:"#8299a8"}}}} });
+    const chartStyle = getComputedStyle(canvas);
+    const family = chartStyle.getPropertyValue("--market-label-font").trim() || 'Vazirmatn, Tahoma, sans-serif';
+    const ink = chartStyle.getPropertyValue("--muted").trim() || "#8299a8";
+    const compact = canvas.parentElement.clientWidth < 480;
+    const ticks = {family, size:compact ? 11 : 12, weight:"500"};
+    const emphasis = {family, size:compact ? 11 : 12, weight:"700"};
+    const formatDateTick = new Intl.DateTimeFormat("fa-IR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
+    const formatTickNumber = new Intl.NumberFormat("fa-IR",{maximumFractionDigits:2});
+    const chart = new Chart(canvas, { type:"line", data:{labels,datasets},
+      options:{responsive:true,maintainAspectRatio:false,font:ticks,plugins:{
+          legend:{display:true,rtl:true,labels:{font:emphasis,color:ink,usePointStyle:true,boxWidth:8}},
+          tooltip:{rtl:true,textDirection:"rtl",titleFont:emphasis,bodyFont:ticks}
+        }, scales:{
+          x:{ticks:{color:ink,font:ticks,maxTicksLimit:compact ? 4 : 6,callback(index) {
+            const label = this.getLabelForValue(index);
+            if (!/^\d{4}-\d{2}-\d{2}T/.test(label)) return /^پیش‌بینی/.test(label) ? "پیش‌بینی" : label;
+            const d = new Date(label);
+            return Number.isFinite(d.getTime()) ? formatDateTick.format(d) : label;
+          }}},
+          y:{ticks:{color:ink,font:ticks,callback:value=>formatTickNumber.format(value)}}
+        }} });
+    state.chart = chart;
+    if (document.fonts && !document.fonts.check("700 12px Vazirmatn", "روند قیمت")) {
+      document.fonts.load("700 12px Vazirmatn", "روند قیمت").then(() => {
+        if (state.chart === chart) chart.update("none");
+      }).catch(() => {});
+    }
   }
   function render(raw) {
     const d = normalize(raw); state.payload = d;
@@ -296,6 +320,7 @@
       $("#pred-observed-at").textContent = observedPriceText(dollar.observed_at ?? dollar.actual_observed_at);
       $("#pred-predicted-price").textContent = dollar.predicted_price != null ? money(dollar.predicted_price) : "—";
       $("#pred-timeframe").textContent = safeText(dollar.prediction_timeframe, "مشخص نشده");
+      $("#pred-timeframe-badge").classList.toggle("sheet-forecast-badge", dollar.prediction_source === "google_sheets");
       $("#pred-main-reason").textContent = safeText(dollar.main_reason, "دلیلی ارائه نشده");
       const deltaPill = $("#pred-delta-pill");
       const actualNum = Number(dollar.actual_price);

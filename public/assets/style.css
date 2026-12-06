@@ -237,3 +237,10 @@ body[data-theme-mode="light"] .accuracy-metric-value{color:color-mix(in srgb,var
 .theme-mode-choice[aria-pressed="true"]{border:2px solid currentColor;font-weight:700}
 .theme-mode-choice:focus-visible{outline:2px solid currentColor;outline-offset:3px}
 #pred-observed-at{display:block;margin-top:.3rem}
+
+/* Match dashboard chart labels and forecast badge to Persian headings. */
+:root{--market-label-font:"B Koodak","Vazirmatn",Tahoma,sans-serif}
+.chart-panel .panel-head h3,.sheet-forecast-badge{font-family:var(--market-label-font)}
+.sheet-forecast-badge{font-size:.875rem;font-weight:700;line-height:1.55;border-radius:12px;max-inline-size:100%;min-inline-size:0;white-space:normal;text-align:start}
+.sheet-forecast-badge svg{flex:none}
+.sheet-forecast-badge #pred-timeframe{overflow-wrap:anywhere}
