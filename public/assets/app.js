@@ -229,9 +229,52 @@
     if (!assets.length) return '<div class="empty-state">دارایی‌ای از API دریافت نشده است.</div>';
     return assets.map(assetRow).join("");
   }
+  let viewportAsset = null;
+  function enableChartPan(viewport) {
+    if (viewport.dataset.panReady) return;
+    viewport.dataset.panReady = "true";
+    let drag = null;
+    viewport.addEventListener("pointerdown", e => {
+      if (e.pointerType !== "mouse" || e.button !== 0 || !e.target.closest("canvas") ||
+          viewport.scrollWidth <= viewport.clientWidth) return;
+      drag = {id:e.pointerId, x:e.clientX, left:viewport.scrollLeft, active:false};
+    });
+    viewport.addEventListener("pointermove", e => {
+      if (!drag || drag.id !== e.pointerId) return;
+      if (!(e.buttons & 1)) { end(e); return; }
+      const dx = e.clientX - drag.x;
+      if (!drag.active && Math.abs(dx) < 4) return;
+      if (!drag.active) {
+        drag.active = true;
+        viewport.setPointerCapture(e.pointerId);
+        viewport.classList.add("is-dragging");
+      }
+      viewport.scrollLeft = drag.left - dx;
+    });
+    const end = e => {
+      if (!drag || drag.id !== e.pointerId) return;
+      drag = null;
+      viewport.classList.remove("is-dragging");
+      if (viewport.hasPointerCapture(e.pointerId)) viewport.releasePointerCapture(e.pointerId);
+    };
+    viewport.addEventListener("pointerup", end);
+    viewport.addEventListener("pointercancel", end);
+    viewport.addEventListener("lostpointercapture", end);
+    viewport.addEventListener("pointerleave", e => { if (!drag?.active) end(e); });
+  }
+  function chartPlotWidth(pointCount) {
+    return 160 + Math.max(0, pointCount - 1) * 10;
+  }
   function renderChart(asset) {
     const canvas = $("#price-chart");
     const empty = $("#chart-empty");
+    const viewport = $("#chart-viewport");
+    const stage = $("#chart-stage");
+    const help = $("#chart-pan-help");
+    const sameAsset = viewportAsset === (asset?.symbol ?? null);
+    const previousLeft = sameAsset ? viewport.scrollLeft : 0;
+    viewportAsset = asset?.symbol ?? null;
+    enableChartPan(viewport);
     $("#chart-subtitle").textContent = asset ? "قیمت‌های ثبت‌شده برای دارایی انتخابی" : "برای دیدن تاریخچه، یک دارایی انتخاب کنید";
     if (state.chart) { state.chart.destroy(); state.chart = null; }
     const points = asset?.history || [];
@@ -243,9 +286,9 @@
     if (Number.isFinite(actual) && parsed.at(-1)?.value !== actual) parsed.push({label:"قیمت فعلی", value:actual});
     const canForecast = Number.isFinite(guess) && parsed.length > 0;
     if (!asset || (parsed.length < 2 && !canForecast) || typeof Chart === "undefined") {
-      canvas.classList.add("hidden"); empty.classList.remove("hidden"); return;
+      viewport.classList.add("hidden"); help.classList.add("hidden"); empty.classList.remove("hidden"); return;
     }
-    canvas.classList.remove("hidden"); empty.classList.add("hidden");
+    viewport.classList.remove("hidden"); empty.classList.add("hidden");
     const labels = parsed.map(p => p.label);
     const actualValues = parsed.map(p => p.value);
     const datasets = [{label:"قیمت واقعی", data:actualValues, borderColor:themeSettings.color,
@@ -256,20 +299,25 @@
         borderColor:"#f6a844", borderDash:[6,5], fill:false, pointRadius:3, borderWidth:2});
       actualValues.push(null);
     }
+    const minPlotWidth = chartPlotWidth(labels.length);
+    stage.style.minWidth = minPlotWidth + "px";
+    viewport.scrollLeft = previousLeft;
+    help.classList.toggle("hidden", viewport.scrollWidth <= viewport.clientWidth);
     const chartStyle = getComputedStyle(canvas);
     const family = chartStyle.getPropertyValue("--market-label-font").trim() || 'Vazirmatn, Tahoma, sans-serif';
     const ink = chartStyle.getPropertyValue("--muted").trim() || "#8299a8";
-    const compact = canvas.parentElement.clientWidth < 480;
+    const compact = viewport.clientWidth < 480;
+    const tickLimit = Math.max(compact ? 4 : 6, Math.min(20, Math.floor(stage.clientWidth / 140)));
     const ticks = {family, size:compact ? 11 : 12, weight:"500"};
     const emphasis = {family, size:compact ? 11 : 12, weight:"700"};
     const formatDateTick = new Intl.DateTimeFormat("fa-IR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
     const formatTickNumber = new Intl.NumberFormat("fa-IR",{maximumFractionDigits:2});
     const chart = new Chart(canvas, { type:"line", data:{labels,datasets},
-      options:{responsive:true,maintainAspectRatio:false,font:ticks,plugins:{
+      options:{responsive:true,maintainAspectRatio:false,font:ticks,onResize(){help.classList.toggle("hidden", viewport.scrollWidth <= viewport.clientWidth);},plugins:{
           legend:{display:true,rtl:true,labels:{font:emphasis,color:ink,usePointStyle:true,boxWidth:8}},
           tooltip:{rtl:true,textDirection:"rtl",titleFont:emphasis,bodyFont:ticks}
         }, scales:{
-          x:{ticks:{color:ink,font:ticks,maxTicksLimit:compact ? 4 : 6,callback(index) {
+          x:{ticks:{color:ink,font:ticks,maxTicksLimit:tickLimit,callback(index) {
             const label = this.getLabelForValue(index);
             if (!/^\d{4}-\d{2}-\d{2}T/.test(label)) return /^پیش‌بینی/.test(label) ? "پیش‌بینی" : label;
             const d = new Date(label);

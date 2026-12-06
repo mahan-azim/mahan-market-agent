@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#07111b">
   <title>ماهان مارکت ایجنت | پایش بازار</title>
   <link rel="icon" type="image/svg+xml" href="/assets/mahan-market-agent.svg">
-  <link rel="stylesheet" href="/assets/style.css?v=20261206-market-type">
+  <link rel="stylesheet" href="/assets/style.css?v=20261206-market-pan">
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -234,7 +234,7 @@
         </article>
 
         <div class="content-grid chart-full-width">
-          <article class="panel chart-panel"><div class="panel-head"><div><h3>روند قیمت</h3><p id="chart-subtitle">پس از اتصال تاریخچه نمایش داده می‌شود</p></div><select id="chart-asset" aria-label="انتخاب دارایی"><option value="">انتخاب دارایی</option></select></div><div class="chart-wrap"><canvas id="price-chart" aria-label="نمودار قیمت"></canvas><div id="chart-empty" class="empty-state">برای نمایش نمودار، دادهٔ دارایی باید تاریخچه‌ای شامل زمان و قیمت داشته باشد.</div></div></article>
+          <article class="panel chart-panel"><div class="panel-head"><div><h3>روند قیمت</h3><p id="chart-subtitle">پس از اتصال تاریخچه نمایش داده می‌شود</p></div><select id="chart-asset" aria-label="انتخاب دارایی"><option value="">انتخاب دارایی</option></select></div><p id="chart-pan-help" class="chart-pan-help hidden">برای دیدن ادامهٔ نمودار، آن را به چپ یا راست بکشید.</p><div class="chart-wrap"><div id="chart-viewport" class="chart-viewport hidden" tabindex="0" role="region" aria-label="نمودار قابل پیمایش قیمت" aria-describedby="chart-pan-help"><div id="chart-stage" class="chart-stage"><canvas id="price-chart" aria-label="نمودار قیمت"></canvas></div></div><div id="chart-empty" class="empty-state">برای نمایش نمودار، دادهٔ دارایی باید تاریخچه‌ای شامل زمان و قیمت داشته باشد.</div></div></article>
           
         </div>
         <article class="panel"><div class="panel-head"><div><h3>آخرین اخبار</h3><p>عنوان و لینک خبرهای ارسال‌شده توسط ورک‌فلو</p></div><a href="#news" class="text-link" data-view="news">همه اخبار</a></div><div id="latest-news" class="news-list"><div class="empty-state">خبری دریافت نشده است.</div></div></article>
@@ -378,6 +378,6 @@
       <p class="auth-footnote">ورود موفق به‌تنهایی دسترسی مدیر نمی‌دهد. دسترسی مدیر فقط برای ایمیل مالک یا ایمیل‌هایی است که مالک تأیید کرده است.</p>
     </section>
   </div>
-  <script src="/assets/app.js?v=20261206-market-type"></script>
+  <script src="/assets/app.js?v=20261206-market-pan"></script>
 </body>
 </html>
