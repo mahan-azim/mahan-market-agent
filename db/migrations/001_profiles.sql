@@ -56,3 +56,4 @@ CREATE INDEX IF NOT EXISTS market_oauth_identities_user_id_idx
 
 REVOKE ALL ON market_accounts.profiles, market_accounts.oauth_identities FROM PUBLIC;
 COMMIT;
+

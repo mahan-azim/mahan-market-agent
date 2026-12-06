@@ -229,9 +229,52 @@
     if (!assets.length) return '<div class="empty-state">دارایی‌ای از API دریافت نشده است.</div>';
     return assets.map(assetRow).join("");
   }
+  let viewportAsset = null;
+  function enableChartPan(viewport) {
+    if (viewport.dataset.panReady) return;
+    viewport.dataset.panReady = "true";
+    let drag = null;
+    viewport.addEventListener("pointerdown", e => {
+      if (e.pointerType !== "mouse" || e.button !== 0 || !e.target.closest("canvas") ||
+          viewport.scrollWidth <= viewport.clientWidth) return;
+      drag = {id:e.pointerId, x:e.clientX, left:viewport.scrollLeft, active:false};
+    });
+    viewport.addEventListener("pointermove", e => {
+      if (!drag || drag.id !== e.pointerId) return;
+      if (!(e.buttons & 1)) { end(e); return; }
+      const dx = e.clientX - drag.x;
+      if (!drag.active && Math.abs(dx) < 4) return;
+      if (!drag.active) {
+        drag.active = true;
+        viewport.setPointerCapture(e.pointerId);
+        viewport.classList.add("is-dragging");
+      }
+      viewport.scrollLeft = drag.left - dx;
+    });
+    const end = e => {
+      if (!drag || drag.id !== e.pointerId) return;
+      drag = null;
+      viewport.classList.remove("is-dragging");
+      if (viewport.hasPointerCapture(e.pointerId)) viewport.releasePointerCapture(e.pointerId);
+    };
+    viewport.addEventListener("pointerup", end);
+    viewport.addEventListener("pointercancel", end);
+    viewport.addEventListener("lostpointercapture", end);
+    viewport.addEventListener("pointerleave", e => { if (!drag?.active) end(e); });
+  }
+  function chartPlotWidth(pointCount) {
+    return 160 + Math.max(0, pointCount - 1) * 10;
+  }
   function renderChart(asset) {
     const canvas = $("#price-chart");
     const empty = $("#chart-empty");
+    const viewport = $("#chart-viewport");
+    const stage = $("#chart-stage");
+    const help = $("#chart-pan-help");
+    const sameAsset = viewportAsset === (asset?.symbol ?? null);
+    const previousLeft = sameAsset ? viewport.scrollLeft : 0;
+    viewportAsset = asset?.symbol ?? null;
+    enableChartPan(viewport);
     $("#chart-subtitle").textContent = asset ? "قیمت‌های ثبت‌شده برای دارایی انتخابی" : "برای دیدن تاریخچه، یک دارایی انتخاب کنید";
     if (state.chart) { state.chart.destroy(); state.chart = null; }
     const points = asset?.history || [];
@@ -243,9 +286,9 @@
     if (Number.isFinite(actual) && parsed.at(-1)?.value !== actual) parsed.push({label:"قیمت فعلی", value:actual});
     const canForecast = Number.isFinite(guess) && parsed.length > 0;
     if (!asset || (parsed.length < 2 && !canForecast) || typeof Chart === "undefined") {
-      canvas.classList.add("hidden"); empty.classList.remove("hidden"); return;
+      viewport.classList.add("hidden"); help.classList.add("hidden"); empty.classList.remove("hidden"); return;
     }
-    canvas.classList.remove("hidden"); empty.classList.add("hidden");
+    viewport.classList.remove("hidden"); empty.classList.add("hidden");
     const labels = parsed.map(p => p.label);
     const actualValues = parsed.map(p => p.value);
     const datasets = [{label:"قیمت واقعی", data:actualValues, borderColor:themeSettings.color,
@@ -256,20 +299,25 @@
         borderColor:"#f6a844", borderDash:[6,5], fill:false, pointRadius:3, borderWidth:2});
       actualValues.push(null);
     }
+    const minPlotWidth = chartPlotWidth(labels.length);
+    stage.style.minWidth = minPlotWidth + "px";
+    viewport.scrollLeft = previousLeft;
+    help.classList.toggle("hidden", viewport.scrollWidth <= viewport.clientWidth);
     const chartStyle = getComputedStyle(canvas);
     const family = chartStyle.getPropertyValue("--market-label-font").trim() || 'Vazirmatn, Tahoma, sans-serif';
     const ink = chartStyle.getPropertyValue("--muted").trim() || "#8299a8";
-    const compact = canvas.parentElement.clientWidth < 480;
+    const compact = viewport.clientWidth < 480;
+    const tickLimit = Math.max(compact ? 4 : 6, Math.min(20, Math.floor(stage.clientWidth / 140)));
     const ticks = {family, size:compact ? 11 : 12, weight:"500"};
     const emphasis = {family, size:compact ? 11 : 12, weight:"700"};
     const formatDateTick = new Intl.DateTimeFormat("fa-IR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
     const formatTickNumber = new Intl.NumberFormat("fa-IR",{maximumFractionDigits:2});
     const chart = new Chart(canvas, { type:"line", data:{labels,datasets},
-      options:{responsive:true,maintainAspectRatio:false,font:ticks,plugins:{
+      options:{responsive:true,maintainAspectRatio:false,font:ticks,onResize(){help.classList.toggle("hidden", viewport.scrollWidth <= viewport.clientWidth);},plugins:{
           legend:{display:true,rtl:true,labels:{font:emphasis,color:ink,usePointStyle:true,boxWidth:8}},
           tooltip:{rtl:true,textDirection:"rtl",titleFont:emphasis,bodyFont:ticks}
         }, scales:{
-          x:{ticks:{color:ink,font:ticks,maxTicksLimit:compact ? 4 : 6,callback(index) {
+          x:{ticks:{color:ink,font:ticks,maxTicksLimit:tickLimit,callback(index) {
             const label = this.getLabelForValue(index);
             if (!/^\d{4}-\d{2}-\d{2}T/.test(label)) return /^پیش‌بینی/.test(label) ? "پیش‌بینی" : label;
             const d = new Date(label);
@@ -483,7 +531,13 @@
     document.querySelectorAll("[data-admin-only]").forEach(el => el.classList.toggle("hidden", !state.isAdmin));
     $("#view-admin").classList.toggle("hidden", !state.isAdmin);
     if ($("#profile-email")) $("#profile-email").value = state.currentUser?.email || "";
-    $("#auth-open").textContent = "ورود به پلن (به‌زودی)";
+    $("#auth-open").textContent = state.currentUser ? "حساب من" : state.authConfigured ? "ورود" : "ورود (به‌زودی)";
+    $("#profile-nav").classList.toggle("hidden",!state.currentUser);
+    const profile=$("#view-profile"); profile.classList.toggle("hidden",!state.currentUser);
+    profile.inert=!state.currentUser;
+    profile.setAttribute("aria-hidden",String(!state.currentUser));
+    if(!state.currentUser && location.hash==="#profile") history.replaceState(null,"","#dashboard");
+    $("#profile-avatar").disabled=!state.currentUser || !state.avatarUploadEnabled;
     if (state.currentUser) {
       $("#auth-signed-in").classList.remove("hidden");
       $("#auth-methods").classList.add("hidden");
@@ -517,41 +571,46 @@
   }
 
   async function syncAuthSession(session) {
+    const sequence=++profileSessionSequence;
     if (!session || !state.authClient) {
-      state.currentUser = null; state.isAdmin = false; state.isOwner = false;
-      updateAdminVisibility();
-      return;
+      state.currentUser=null; state.isAdmin=false; state.isOwner=false;
+      updateAdminVisibility(); paintProfile(); return;
     }
     try {
-      const response = await fetch("/api/auth/me", { headers: apiHeaders(session), cache: "no-store" });
-      const body = await response.json().catch(() => ({}));
-      state.currentUser = body.user || { email: session.user?.email || null, phone: session.user?.phone || null };
-      state.isAdmin = response.ok && Boolean(body.isAdmin);
-      state.isOwner = response.ok && Boolean(body.isOwner);
-      updateAdminVisibility();
-      if (state.isAdmin) await loadAdminPanel();
-      if (state.currentUser && !state.isAdmin && !$("#auth-modal").classList.contains("hidden")) {
-        setAuthMessage("ورود موفق بود، اما این حساب دسترسی مدیر ندارد. فقط مالک می‌تواند ایمیل حساب را به فهرست مدیران اضافه کند.", "warn");
-      }
+      const response=await fetch("/api/auth/me",{headers:apiHeaders(session),cache:"no-store"});
+      const body=await response.json().catch(()=>({}));
+      if(sequence!==profileSessionSequence)return;
+      if(!response.ok||!body.user)throw Error(body.error||"پروفایل هنوز آماده نیست.");
+      state.currentUser=body.user; state.isAdmin=false; state.isOwner=false;
+      updateAdminVisibility(); paintProfile();
+      if(location.hash==="#profile")showCurrentView();
     } catch (error) {
-      state.currentUser = { email: session.user?.email || null, phone: session.user?.phone || null };
-      state.isAdmin = false; state.isOwner = false; updateAdminVisibility();
-      console.warn("Could not resolve account role:", error.message);
+      if(sequence!==profileSessionSequence)return;
+      state.currentUser=null; state.isAdmin=false; state.isOwner=false;
+      updateAdminVisibility(); paintProfile(); setAuthMessage(error.message,"warn");
     }
   }
 
+  let profileSessionSequence=0;
   async function loadAuthConfig() {
     try {
       const response = await fetch("/api/auth/config", { cache: "no-store" });
       const config = await response.json();
       state.authConfigured = Boolean(config.configured && window.supabase?.createClient);
+      state.oauthProviders = new Set((config.methods || []).filter(p=>["google","github","azure"].includes(p)));
+      state.avatarUploadEnabled = Boolean(config.avatarUploadEnabled);
+      document.querySelectorAll("[data-oauth]").forEach(el => {el.disabled=!state.authConfigured||!state.oauthProviders.has(el.dataset.oauth);});
+      const open=$("#auth-open");
+      open.disabled=!state.authConfigured;
+      open.title=state.authConfigured ? "" : "پس از آماده‌شدن ورود فعال می‌شود";
+      open.textContent=state.authConfigured ? "ورود" : "ورود (به‌زودی)";
       if (!state.authConfigured) {
         document.querySelectorAll("[data-oauth], #email-otp-form button").forEach(el => { el.disabled = true; });
         setAuthMessage("ورود هنوز تنظیم نشده است. در Railway متغیرهای SUPABASE_URL و SUPABASE_ANON_KEY را تنظیم و در Supabase روش‌های ورود را فعال کن.");
         return;
       }
       state.authClient = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey, {
-        auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+        auth: { flowType:"pkce", persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
       });
       state.authClient.auth.onAuthStateChange((_event, session) => {
         window.setTimeout(() => { syncAuthSession(session); }, 0);
@@ -567,7 +626,7 @@
   }
 
   async function submitOAuth(provider) {
-    if (!state.authClient) return setAuthMessage("سرویس ورود هنوز تنظیم نشده است.", "warn");
+    if (!state.authClient || !state.oauthProviders?.has(provider)) return setAuthMessage("این روش ورود هنوز تنظیم نشده است.", "warn");
     try {
       setAuthMessage("در حال انتقال به ارائه‌دهندهٔ ورود…");
       const options = { redirectTo: window.location.origin };
@@ -779,12 +838,109 @@
     }
   });
   $("#admin-refresh").addEventListener("click", loadAdminPanel);
+  let thumbObjectURL=null, previewURL=null, approvedCandidate=null, photoRequest=0;
+  const profileMessage=(message)=>{$("#profile-message").textContent=message;};
+  function showInitial() {
+    $("#profile-photo").classList.add("hidden"); $("#profile-initial").classList.remove("hidden");
+  }
+  async function paintProfile(){
+    const current=state.currentUser, request=++photoRequest;
+    const image=$("#profile-photo"); showInitial(); image.removeAttribute("src");
+    if(thumbObjectURL){URL.revokeObjectURL(thumbObjectURL);thumbObjectURL=null;}
+    $("#profile-username").value=current?.username || "";
+    $("#profile-email").value=current?.email || "";
+    $("#profile-avatar-display").style.backgroundColor=/^#[0-9a-f]{6}$/i.test(current?.color||"")?current.color:"#31578d";
+    $("#profile-initial").textContent=current?.username ? current.username[0].toUpperCase() : "U";
+    $("#profile-provider").textContent=({google:"حساب Google",github:"حساب GitHub",azure:"حساب Microsoft"})[current?.provider]||"";
+    if(!current?.avatarUrl)return;
+    try{
+      let src=current.avatarUrl;
+      if(src.startsWith("/api/profile/avatar?v=")){
+        const {data}=await state.authClient.auth.getSession();
+        const response=await fetch(src,{headers:apiHeaders(data?.session),cache:"no-store"});
+        if(!response.ok)return;
+        const blob=await response.blob();if(request!==photoRequest)return;
+        src=URL.createObjectURL(blob);thumbObjectURL=src;
+      } else {
+        const url=new URL(src);
+        if(url.protocol!=="https:"||!["lh3.googleusercontent.com","lh4.googleusercontent.com","lh5.googleusercontent.com","lh6.googleusercontent.com","avatars.githubusercontent.com"].includes(url.hostname))return;
+      }
+      if(request!==photoRequest)return;
+      image.referrerPolicy="no-referrer";
+      image.onload=()=>{if(request===photoRequest){image.classList.remove("hidden");$("#profile-initial").classList.add("hidden");}};
+      image.onerror=()=>{if(request===photoRequest)showInitial();};
+      image.src=src;
+    } catch {}
+  }
+  function clearAvatarPreview(){
+    approvedCandidate=null;
+    if(previewURL)URL.revokeObjectURL(previewURL);
+    previewURL=null;
+    $("#profile-preview").classList.add("hidden");
+    $("#profile-preview-image").removeAttribute("src");
+    $("#profile-avatar").value="";
+  }
+  async function avatarCandidate(file) {
+    if(!file || file.size>8_000_000) throw Error("عکس ورودی باید کمتر از ۸ مگابایت باشد.");
+    const bitmap=await createImageBitmap(file);
+    try {
+      if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>24_000_000)throw Error("ابعاد فایل ورودی بیش از اندازه بزرگ است.");
+      const canvas=document.createElement("canvas");
+      const ctx=canvas.getContext("2d");
+      if(!ctx)throw Error("پیش‌نمایش در این مرورگر در دسترس نیست.");
+      const encode=async(limit)=>{
+        const scale=Math.min(1,limit/Math.max(bitmap.width,bitmap.height));
+        canvas.width=Math.max(1,Math.round(bitmap.width*scale)); canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+        ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+        for(const q of [.92,.82,.72,.60]){
+          const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/webp",q));
+          if(blob?.type==="image/webp"&&blob.size<=5000)return {blob,width:canvas.width,height:canvas.height,smaller:scale<1};
+        }
+        return null;
+      };
+      // Keep original dimensions when the compressed WebP fits the cap.
+      if(Math.max(bitmap.width,bitmap.height)<=2048){const full=await encode(Infinity);if(full)return full;}
+      for(const size of [160,128,96,80,64,48]){if(size>=Math.max(bitmap.width,bitmap.height))continue;const candidate=await encode(size);if(candidate)return candidate;}
+      throw Error("نتونستم نسخهٔ WebP زیر ۵ کیلوبایت بسازم. عکس دیگه‌ای انتخاب کن.");
+    } finally {bitmap.close();}
+  }
+  let avatarSelection=0;
+  $("#profile-avatar").addEventListener("change",async e=>{
+    const f=e.target.files?.[0], selection=++avatarSelection;
+    clearAvatarPreview(); if(!f)return;
+    try {
+      const candidate=await avatarCandidate(f);if(selection!==avatarSelection)return;
+      approvedCandidate=candidate;
+      previewURL=URL.createObjectURL(candidate.blob);
+      $("#profile-preview-image").src=previewURL;
+      $("#profile-preview-details").textContent=(candidate.smaller?"نسخهٔ کوچک‌تر پیشنهادی: ":"نسخهٔ WebP بدون تغییر ابعاد: ")+candidate.width+" × "+candidate.height+" پیکسل؛ "+candidate.blob.size+" بایت.";
+      $("#profile-preview").classList.remove("hidden"); profileMessage("تا تأیید نکنی، عکسی آپلود نمی‌شود.");
+    } catch(e){if(selection===avatarSelection)profileMessage(e.message);}
+  });
+  $("#profile-cancel-avatar").addEventListener("click",()=>{avatarSelection++;clearAvatarPreview();profileMessage("عکس ذخیره نشد.");});
+  $("#profile-confirm-avatar").addEventListener("click",async e=>{
+    if(!approvedCandidate||!state.currentUser)return;
+    const button=e.currentTarget, blob=approvedCandidate.blob;button.disabled=true;
+    try {
+      const result=await authApi("/api/profile/avatar",{method:"PUT",headers:{"Content-Type":"image/webp"},body:blob});
+      state.currentUser={...state.currentUser,...result.user};clearAvatarPreview();paintProfile();profileMessage("عکس پروفایل ذخیره شد.");
+    } catch(e){profileMessage(e.message);} finally {button.disabled=false;}
+  });
+  $("#profile-save").addEventListener("click",async e=>{
+    const button=e.currentTarget, username=$("#profile-username").value.trim();
+    if(!/^[A-Za-z0-9_]{3,30}$/.test(username))return profileMessage("۳ تا ۳۰ حرف انگلیسی، عدد یا زیرخط وارد کن.");
+    button.disabled=true;
+    try {
+      const result=await authApi("/api/profile",{method:"PATCH",body:JSON.stringify({username})});
+      state.currentUser={...state.currentUser,...result.user};await paintProfile();profileMessage("نام کاربری ذخیره شد.");
+    } catch(e){profileMessage(e.message);} finally {button.disabled=false;}
+  });
   loadAuthConfig();
 
   const publicViewTitles = {dashboard:"نمای کلی بازار",settings:"تنظیمات",news:"اخبار بازار"};
-  const routeViewTitles = {...publicViewTitles, admin:"پنل مدیریت"};
+  const routeViewTitles = {...publicViewTitles, profile:"پروفایل من", admin:"پنل مدیریت"};
   function showView(requested) {
-    const view = Object.hasOwn(routeViewTitles, requested) && (requested !== "admin" || state.isAdmin)
+    const view = Object.hasOwn(routeViewTitles, requested) && (requested !== "admin" || state.isAdmin) && (requested !== "profile" || state.currentUser)
       ? requested : "dashboard";
     document.querySelectorAll(".view").forEach(el => el.classList.toggle("active", el.id === `view-${view}`));
     document.querySelectorAll(".nav-link").forEach(el => {
@@ -800,7 +956,7 @@
   }
   document.querySelectorAll("[data-view]").forEach(link => link.addEventListener("click", event => {
     const view = link.dataset.view;
-    if (view === "profile" || (view === "admin" && !state.isAdmin)) {
+    if ((view === "profile" && !state.currentUser) || (view === "admin" && !state.isAdmin)) {
       event.preventDefault();
       return;
     }
