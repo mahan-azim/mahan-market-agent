@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {makeSupportTickets,cleanTicket,HELP_MESSAGES} from './lib/support-tickets.mjs';
 import {createGoogleLogin,googleCallbackPath} from './lib/google-login.mjs';
 import {makeProfiles,profileFromIdentity,isUsername,isWebp} from './lib/user-profiles.mjs';
 import { createSheetsHistoryReader, mergeMarketHistory } from './lib/google-sheets-history.mjs';
@@ -50,6 +51,7 @@ const ADMIN_ACCESS_ENABLED = false;
 let state = { latest: null, events: {}, adminEmails: [], workflowEnabled: true, paidOutput: null, userPlans: {}, predictionHistory: [] };
 let writeQueue = Promise.resolve();
 const sheetsHistoryReader = createSheetsHistoryReader();
+const supportTickets=makeSupportTickets();
 let publishWindow = { startedAt: Date.now(), count: 0 };
 const MAX_PUBLISH_REQUESTS_PER_MINUTE = 120;
 
@@ -98,12 +100,12 @@ function header(req, name) {
   return String(Array.isArray(value) ? value[0] : value || '').trim();
 }
 
-async function readRequestBody(req) {
+async function readRequestBody(req, maxBytes=MAX_BODY_BYTES) {
   const chunks = [];
   let bytes = 0;
   for await (const chunk of req) {
     bytes += chunk.length;
-    if (bytes > MAX_BODY_BYTES) {
+    if (bytes > maxBytes) {
       const error = new Error('BODY_TOO_LARGE');
       error.statusCode = 413;
       throw error;
@@ -746,6 +748,24 @@ const server = http.createServer(async (req, res) => {
   let pathname;
   try { pathname = new URL(req.url || '/', `http://${host}`).pathname; }
   catch { return json(res, 400, { error: 'آدرس درخواست نامعتبر است.' }); }
+
+  if(pathname==='/api/help/config' && req.method==='GET'){
+    return json(res,200,{enabled:Boolean(supportTickets)});
+  }
+  if(pathname==='/api/help/tickets'){
+    if(req.method!=='POST')return json(res,405,{error:'روش درخواست مجاز نیست.'});
+    if(!supportTickets)return json(res,503,{error:HELP_MESSAGES.unavailable});
+    if(header(req,'origin')!==supportTickets.origin)return json(res,403,{error:'مبدأ درخواست معتبر نیست.'});
+    if(!/^application\/json(?:\s*;|$)/i.test(header(req,'content-type')))return json(res,415,{error:'قالب درخواست معتبر نیست.'});
+    if(!supportTickets.allow(req))return json(res,429,{error:HELP_MESSAGES.rate},{'Retry-After':'600'});
+    let body;
+    try{body=JSON.parse(await readRequestBody(req,16_384));}
+    catch(e){return json(res,e.statusCode===413?413:400,{error:e.statusCode===413?HELP_MESSAGES.tooLong:HELP_MESSAGES.invalid});}
+    const ticket=cleanTicket(body);
+    if(!ticket)return json(res,400,{error:HELP_MESSAGES.invalid});
+    try{return json(res,201,{id:await supportTickets.add(ticket),state:'open'});}
+    catch{console.error('Support ticket storage unavailable.');return json(res,503,{error:HELP_MESSAGES.unavailable});}
+  }
 
   if (pathname === '/health') {
     return json(res, 200, { ok: true, service: 'mahan-market-agent', storage: 'file-backed' });

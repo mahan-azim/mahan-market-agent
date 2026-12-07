@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#07111b">
   <title>ماهان مارکت ایجنت | پایش بازار</title>
   <link rel="icon" type="image/svg+xml" href="/assets/mahan-market-agent.svg">
-  <link rel="stylesheet" href="/assets/style.css?v=20261206-accounts-preview">
+  <link rel="stylesheet" href="/assets/style.css?v=20261207-help">
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -290,6 +290,7 @@
           <p id="theme-settings-message" class="theme-settings-message" role="status" aria-live="polite">رنگ اصلی پیش‌فرض انتخاب شده است.</p>
         </article>
         <article class="panel settings-note"><p>تنظیمات ظاهری فقط در همین مرورگر ذخیره می‌شوند و روی داده‌ها یا تحلیل‌های بازار تأثیری ندارند.</p></article>
+        <article class="panel help-actions" data-help-area="guest" hidden aria-label="راهنما و پشتیبانی"><button class="button button-outline" type="button" data-help-kind="problem">گزارش مشکل</button><button class="button button-outline" type="button" data-help-kind="support">پشتیبانی</button></article>
       </section>
 
       <section class="view hidden" id="view-profile" aria-hidden="true" inert>
@@ -308,6 +309,7 @@
           </div>
           <p class="settings-help" id="profile-message" role="status"></p>
         </article>
+        <article class="panel help-actions" data-help-area="profile" hidden aria-label="راهنما و پشتیبانی"><button class="button button-outline" type="button" data-help-kind="problem">گزارش مشکل</button><button class="button button-outline" type="button" data-help-kind="support">پشتیبانی</button></article>
       </section>
       <section class="view" id="view-news">
         <div class="section-heading"><div><h2>اخبار بازار</h2><p>خبرها از n8n دریافت می‌شوند؛ سایت خبرها را تحلیل یا رتبه‌بندی نمی‌کند.</p></div></div>
@@ -384,6 +386,19 @@
       <p class="auth-footnote">ورود موفق به‌تنهایی دسترسی مدیر نمی‌دهد. دسترسی مدیر فقط برای ایمیل مالک یا ایمیل‌هایی است که مالک تأیید کرده است.</p>
     </section>
   </div>
+  <dialog id="help-dialog" aria-labelledby="help-title">
+    <h2 id="help-title">پشتیبانی</h2>
+    <p class="settings-help">لطفاً رمز، کد تأیید، کلید API یا اطلاعات مالی نفرست.</p>
+    <form id="help-form">
+      <label for="help-message">توضیح</label>
+      <textarea id="help-message" name="message" rows="5" minlength="12" maxlength="2000" required placeholder="چه اتفاقی افتاد؟ در کدام بخش؟"></textarea>
+      <label for="help-contact">ایمیل برای پاسخ (اختیاری)</label>
+      <input id="help-contact" name="contact" type="email" autocomplete="email" dir="ltr" maxlength="254">
+      <p class="settings-help" id="help-result" role="status" aria-live="polite"></p>
+      <div class="help-actions"><button type="submit" class="button button-primary" id="help-send">ثبت درخواست</button><button type="button" class="button button-outline" id="help-close">بستن</button></div>
+    </form>
+  </dialog>
   <script src="/assets/app.js?v=20261207-direct-google"></script>
+  <script src="/assets/help.js?v=1"></script>
 </body>
 </html>

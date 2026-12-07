@@ -258,3 +258,11 @@ body[data-theme-mode="light"] .accuracy-metric-value{color:color-mix(in srgb,var
 .profile-avatar-placeholder img{width:100%;height:100%;object-fit:cover;position:absolute;inset:0}
 .profile-preview{display:grid;gap:10px;padding:12px;border:1px solid var(--border);border-radius:12px}
 .profile-preview img{width:96px;height:96px;object-fit:contain;justify-self:start}
+
+.help-actions{display:flex;flex-wrap:wrap;gap:.65rem;align-items:center}
+.help-actions[hidden]{display:none}
+#help-dialog{border:1px solid var(--border,#405061);border-radius:1rem;background:var(--panel,#15202d);color:var(--text,#e8eef5);padding:1.15rem;inline-size:min(32rem,calc(100% - 2rem));max-block-size:calc(100% - 2rem);text-align:start;margin:auto;box-shadow:0 12px 48px #0007}
+#help-dialog::backdrop{background:#0009}
+#help-form{display:grid;gap:.6rem}
+#help-form textarea,#help-form input{inline-size:100%;border:1px solid var(--border,#405061);border-radius:.65rem;background:transparent;color:inherit;padding:.65rem;font:inherit;}
+#help-result{overflow-wrap:anywhere;min-block-size:1.3rem}
