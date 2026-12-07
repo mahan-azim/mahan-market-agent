@@ -560,10 +560,10 @@
   }
 
   async function authApi(path, options = {}) {
-    if (!state.authClient) throw new Error("احراز هویت تنظیم نشده است.");
-    const { data } = await state.authClient.auth.getSession();
-    if (!data?.session?.access_token) throw new Error("نشست معتبر نیست؛ دوباره وارد شو.");
-    const headers = apiHeaders(data.session, options.body ? { "Content-Type": "application/json", ...(options.headers || {}) } : options.headers || {});
+    if (!state.directGoogle && !state.authClient) throw new Error("احراز هویت تنظیم نشده است.");
+    const {data} = state.directGoogle ? {} : await state.authClient.auth.getSession();
+    if (!state.directGoogle && !data?.session?.access_token) throw new Error("نشست معتبر نیست؛ دوباره وارد شو.");
+    const headers = apiHeaders(data?.session, options.body ? { "Content-Type": "application/json", ...(options.headers || {}) } : options.headers || {});
     const response = await fetch(path, { ...options, headers, cache: "no-store" });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error || `خطای سرور (${response.status})`);
@@ -572,7 +572,7 @@
 
   async function syncAuthSession(session) {
     const sequence=++profileSessionSequence;
-    if (!session || !state.authClient) {
+    if (!state.directGoogle && (!session || !state.authClient)) {
       state.currentUser=null; state.isAdmin=false; state.isOwner=false;
       updateAdminVisibility(); paintProfile(); return;
     }
@@ -580,6 +580,7 @@
       const response=await fetch("/api/auth/me",{headers:apiHeaders(session),cache:"no-store"});
       const body=await response.json().catch(()=>({}));
       if(sequence!==profileSessionSequence)return;
+      if(response.status===401 && state.directGoogle){state.currentUser=null;updateAdminVisibility();paintProfile();return;}
       if(!response.ok||!body.user)throw Error(body.error||"پروفایل هنوز آماده نیست.");
       state.currentUser=body.user; state.isAdmin=false; state.isOwner=false;
       updateAdminVisibility(); paintProfile();
@@ -596,7 +597,8 @@
     try {
       const response = await fetch("/api/auth/config", { cache: "no-store" });
       const config = await response.json();
-      state.authConfigured = Boolean(config.configured && window.supabase?.createClient);
+      state.directGoogle = config.directGoogle===true;
+      state.authConfigured = Boolean(config.configured && (state.directGoogle || window.supabase?.createClient));
       state.oauthProviders = new Set((config.methods || []).filter(p=>["google","github","azure"].includes(p)));
       state.avatarUploadEnabled = Boolean(config.avatarUploadEnabled);
       document.querySelectorAll("[data-oauth]").forEach(el => {el.disabled=!state.authConfigured||!state.oauthProviders.has(el.dataset.oauth);});
@@ -607,6 +609,18 @@
       if (!state.authConfigured) {
         document.querySelectorAll("[data-oauth], #email-otp-form button").forEach(el => { el.disabled = true; });
         setAuthMessage("ورود هنوز تنظیم نشده است. در Railway متغیرهای SUPABASE_URL و SUPABASE_ANON_KEY را تنظیم و در Supabase روش‌های ورود را فعال کن.");
+        return;
+      }
+      if (state.directGoogle) {
+        await syncAuthSession(null);
+        const current = new URL(location.href);
+        const failure = current.searchParams.get("auth_error");
+        if (failure) {
+          current.searchParams.delete("auth_error");
+          history.replaceState(null,"",current.pathname+current.search+current.hash);
+          openAuth();
+          setAuthMessage(failure==="google_existing" ? "این ایمیل از قبل حساب دارد. با روش ورود قبلی وارد شو." : "ورود با گوگل انجام نشد. دوباره تلاش کن.","warn");
+        }
         return;
       }
       state.authClient = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey, {
@@ -626,6 +640,7 @@
   }
 
   async function submitOAuth(provider) {
+    if (state.directGoogle && provider==="google" && state.oauthProviders?.has(provider)) { location.assign("/api/auth/google/start"); return; }
     if (!state.authClient || !state.oauthProviders?.has(provider)) return setAuthMessage("این روش ورود هنوز تنظیم نشده است.", "warn");
     try {
       setAuthMessage("در حال انتقال به ارائه‌دهندهٔ ورود…");
@@ -699,6 +714,11 @@
   $("#auth-dashboard").addEventListener("click", closeAuth);
   $("#auth-modal").addEventListener("click", event => { if (event.target === $("#auth-modal")) closeAuth(); });
   $("#auth-signout").addEventListener("click", async () => {
+    if (state.directGoogle) {
+      try { await authApi("/api/auth/logout",{method:"POST"}); await syncAuthSession(null); closeAuth(); }
+      catch (error) { setAuthMessage(error.message,"error"); }
+      return;
+    }
     if (!state.authClient) return;
     const { error } = await state.authClient.auth.signOut();
     if (error) setAuthMessage(`خروج ناموفق بود: ${error.message}`, "error");
@@ -856,7 +876,7 @@
     try{
       let src=current.avatarUrl;
       if(src.startsWith("/api/profile/avatar?v=")){
-        const {data}=await state.authClient.auth.getSession();
+        const {data}=state.directGoogle?{}:await state.authClient.auth.getSession();
         const response=await fetch(src,{headers:apiHeaders(data?.session),cache:"no-store"});
         if(!response.ok)return;
         const blob=await response.blob();if(request!==photoRequest)return;

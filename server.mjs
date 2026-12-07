@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {createGoogleLogin,googleCallbackPath} from './lib/google-login.mjs';
 import {makeProfiles,profileFromIdentity,isUsername,isWebp} from './lib/user-profiles.mjs';
 import { createSheetsHistoryReader, mergeMarketHistory } from './lib/google-sheets-history.mjs';
 import path from 'node:path';
@@ -43,6 +44,7 @@ const SOCIAL_PROVIDERS = ['google','github','azure'];
 const enabledProviders = SOCIAL_PROVIDERS.filter(p=>String(process.env.AUTH_ENABLED_PROVIDERS || '').split(',').map(s=>s.trim()).includes(p));
 const ACCOUNT_ACCESS_ENABLED = process.env.ACCOUNT_ACCESS_ENABLED === 'true' && Boolean(process.env.DATABASE_URL) && enabledProviders.length > 0;
 const profiles = ACCOUNT_ACCESS_ENABLED ? makeProfiles() : null;
+const googleLogin=enabledProviders.includes('google') ? createGoogleLogin(profiles) : null;
 // Profile access must not implicitly enable the old email-based admin console.
 const ADMIN_ACCESS_ENABLED = false;
 let state = { latest: null, events: {}, adminEmails: [], workflowEnabled: true, paidOutput: null, userPlans: {}, predictionHistory: [] };
@@ -328,6 +330,10 @@ function isAdmin(user) {
 
 async function getAuthenticatedUser(req) {
   if (!ACCOUNT_ACCESS_ENABLED) return null;
+  if (googleLogin?.hasSessionCookie(req)) {
+    try { return await googleLogin.user(req); } catch { return null; }
+  }
+  if (googleLogin) return null;
   const token = header(req, 'authorization').match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
   const supabaseUrl = String(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
   const anonKey = process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || '';
@@ -745,7 +751,19 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { ok: true, service: 'mahan-market-agent', storage: 'file-backed' });
   }
 
+  if (['/api/auth/google/start',googleCallbackPath,'/api/auth/logout'].includes(pathname)) {
+    if (!googleLogin) return json(res,503,{error:'ورود مستقیم گوگل هنوز فعال نیست.'});
+    if (pathname==='/api/auth/google/start' && req.method==='GET') return googleLogin.begin(req,res);
+    if (pathname===googleCallbackPath && req.method==='GET') return googleLogin.finish(req,res);
+    if (pathname==='/api/auth/logout' && req.method==='POST') {
+      if (!googleLogin.validOrigin(req)) return json(res,403,{error:'مبدأ درخواست معتبر نیست.'});
+      try { await googleLogin.signout(req,res); } catch { return json(res,503,{error:'خروج موقتاً ممکن نیست.'}); }
+      return json(res,200,{ok:true});
+    }
+    return json(res,405,{error:'روش درخواست مجاز نیست.'});
+  }
   if (pathname === '/api/auth/config' && req.method === 'GET') {
+    if (googleLogin) return json(res,200,{configured:true,directGoogle:true,methods:['google'],avatarUploadEnabled:profiles.storageReady,accountAccessEnabled:true});
     const supabaseUrl = String(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
     const anonKey = process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || '';
     const configured = Boolean(ACCOUNT_ACCESS_ENABLED && supabaseUrl && anonKey);
@@ -755,6 +773,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (['/api/auth/me','/api/profile','/api/profile/avatar'].includes(pathname)) {
     if (!ACCOUNT_ACCESS_ENABLED || !profiles) return json(res,503,{error:'ورود کاربران هنوز فعال نشده است.'});
+    if (googleLogin && ['PATCH','PUT','POST','DELETE'].includes(req.method) && !googleLogin.validOrigin(req)) return json(res,403,{error:'مبدأ درخواست معتبر نیست.'});
     const user = await getAuthenticatedUser(req);
     if (!user) return json(res,401,{error:'نشست معتبر نیست.'});
     try {

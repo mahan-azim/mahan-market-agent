@@ -4,7 +4,7 @@ if (!process.env.DATABASE_URL) { console.error('DATABASE_URL is not configured')
 const db=new pg.Client({connectionString:process.env.DATABASE_URL,connectionTimeoutMillis:8000});
 try{
   await db.connect();
-  for(const name of ['001_profiles.sql','002_profile_presentation.sql']){
+  for(const name of ['001_profiles.sql','002_profile_presentation.sql','003_google_sessions.sql']){
     await db.query(await readFile(new URL('../db/migrations/'+name,import.meta.url),'utf8'));
     console.log('Applied '+name);
   }
