@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#07111b">
   <title>ماهان مارکت ایجنت | پایش بازار</title>
   <link rel="icon" type="image/svg+xml" href="/assets/mahan-market-agent.svg">
-  <link rel="stylesheet" href="/assets/style.css?v=20261206-market-pan">
+  <link rel="stylesheet" href="/assets/style.css?v=20261206-accounts-preview">
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -21,7 +21,7 @@
       <nav>
         <a class="nav-link active" href="#dashboard" data-view="dashboard"><span>▦</span> نمای کلی</a>
         <a class="nav-link" href="#settings" data-view="settings"><span>⚙</span> تنظیمات</a>
-        <span class="nav-link nav-link-disabled" id="profile-nav" role="link" aria-disabled="true" title="پروفایل به‌زودی فعال می‌شود"><span>◉</span> پروفایل (به‌زودی)</span>
+        <a class="nav-link hidden" id="profile-nav" href="#profile" data-view="profile"><span>◉</span> پروفایل من</a>
       </nav>
       <div class="notice-warn prediction-warning" role="alert"><strong>⚠ هشدار مهم دربارهٔ پیش‌بینی‌ها</strong><p>پیش‌بینی‌های این سایت تضمین‌شده نیستند و ممکن است محقق نشوند. آن‌ها وعدهٔ قیمت نیستند و نباید به‌تنهایی مبنای تصمیم مالی قرار بگیرند.</p></div>
       <div class="sidebar-bottom">
@@ -34,7 +34,7 @@
       <header class="topbar">
         <div><div class="eyebrow">مرکز پایش بازار</div><h1 id="page-title">نمای کلی بازار</h1></div>
         <div class="top-actions">
-          <button id="auth-open" class="button button-primary" disabled title="پس از تکمیل ورک‌فلوی مستقل حساب‌ها فعال می‌شود">ورود به پلن (به‌زودی)</button>
+          <button id="auth-open" class="button button-primary" disabled title="پس از تکمیل ورک‌فلوی مستقل حساب‌ها فعال می‌شود">ورود (به‌زودی)</button>
           <span id="last-updated" class="updated">آخرین به‌روزرسانی: نامشخص</span>
           <button id="refresh-btn" class="button button-outline">↻ بروزرسانی</button>
         </div>
@@ -293,14 +293,20 @@
       </section>
 
       <section class="view hidden" id="view-profile" aria-hidden="true" inert>
-        <div class="section-heading"><div><h2>پروفایل (به‌زودی)</h2><p>این بخش در به‌روزرسانی‌های آینده فعال می‌شود. تنظیمات حساب فعلاً قابل ویرایش نیستند.</p></div></div>
+        <div class="section-heading"><div><h2>پروفایل من</h2><p>نام کاربری و تصویر حساب خودت را مدیریت کن.</p></div></div>
         <article class="panel profile-panel">
-          <div class="profile-avatar-placeholder" aria-hidden="true">◉</div>
-          <label for="profile-username">نام کاربری</label><input type="text" id="profile-username" autocomplete="nickname" maxlength="60" placeholder="نام کاربری" disabled>
-          <label for="profile-avatar">عکس پروفایل</label><input type="file" id="profile-avatar" accept="image/png,image/jpeg,image/webp" disabled>
-          <label for="profile-email">ویرایش ایمیل</label><input type="email" id="profile-email" autocomplete="email" disabled>
-          <p class="settings-help">ویرایش ایمیل با تأیید نشانی جدید انجام می‌شود. سطح دسترسی فقط توسط سرور تعیین می‌شود.</p>
-          <button type="button" class="button button-primary" disabled>ذخیرهٔ تغییرات (به‌زودی)</button>
+          <div class="profile-avatar-placeholder" id="profile-avatar-display" aria-label="تصویر پروفایل"><span id="profile-initial">U</span><img id="profile-photo" class="hidden" alt=""></div>
+          <p class="settings-help" id="profile-provider"></p>
+          <label for="profile-username">نام کاربری</label><input type="text" id="profile-username" autocomplete="nickname" minlength="3" maxlength="30" pattern="[A-Za-z0-9_]{3,30}">
+          <label for="profile-email">ایمیل تأییدشده</label><input type="email" id="profile-email" autocomplete="email" readonly>
+          <button type="button" class="button button-primary" id="profile-save">ذخیرهٔ نام کاربری</button>
+          <label for="profile-avatar">عکس پروفایل (اختیاری)</label><input type="file" id="profile-avatar" accept="image/png,image/jpeg,image/webp,image/avif" disabled>
+          <div class="profile-preview hidden" id="profile-preview">
+            <img id="profile-preview-image" alt="پیش‌نمایش نسخهٔ WebP">
+            <p class="settings-help" id="profile-preview-details"></p>
+            <div><button type="button" class="button button-primary" id="profile-confirm-avatar">تأیید و ذخیرهٔ عکس</button> <button type="button" class="button button-outline" id="profile-cancel-avatar">انصراف</button></div>
+          </div>
+          <p class="settings-help" id="profile-message" role="status"></p>
         </article>
       </section>
       <section class="view" id="view-news">
@@ -351,7 +357,7 @@
       <button type="button" id="auth-close" class="auth-close" aria-label="بستن">×</button>
       <img src="/assets/mahan-market-agent.svg" class="auth-logo" width="60" height="60" alt="">
       <h2 id="auth-title">ورود به Mahan Market Agent</h2>
-      <p class="auth-subtitle">ورود و ثبت‌نام پس از تکمیل ورک‌فلوی مستقل کاربران فعال می‌شود.</p>
+      <p class="auth-subtitle">با حساب فعلی خودت وارد شو.</p>
       <div id="auth-message" class="notice hidden" role="status"></div>
       <div id="auth-signed-in" class="auth-signed-in hidden">
         <p id="auth-account-label"></p>
@@ -362,10 +368,10 @@
         <div class="oauth-grid">
           <button type="button" class="oauth-button" data-oauth="google"><span class="oauth-icon">G</span> ادامه با Google</button>
           <button type="button" class="oauth-button" data-oauth="azure"><span class="oauth-icon">▦</span> ادامه با Microsoft</button>
-          <button type="button" class="oauth-button" data-oauth="apple"><span class="oauth-icon">●</span> ادامه با Apple</button>
+          
           <button type="button" class="oauth-button" data-oauth="github"><span class="oauth-icon">⌘</span> ادامه با GitHub</button>
         </div>
-        <form id="email-otp-form" class="auth-form">
+        <form id="email-otp-form" class="auth-form hidden" inert>
           <label for="auth-email">ورود با کد ایمیل</label>
           <div class="auth-input-row"><input id="auth-email" type="email" placeholder="name@example.com" autocomplete="email" required><button class="button button-primary" type="submit">ارسال کد</button></div>
         </form>
@@ -378,6 +384,6 @@
       <p class="auth-footnote">ورود موفق به‌تنهایی دسترسی مدیر نمی‌دهد. دسترسی مدیر فقط برای ایمیل مالک یا ایمیل‌هایی است که مالک تأیید کرده است.</p>
     </section>
   </div>
-  <script src="/assets/app.js?v=20261206-market-pan"></script>
+  <script src="/assets/app.js?v=20261207-direct-google"></script>
 </body>
 </html>

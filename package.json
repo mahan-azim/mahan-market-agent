@@ -11,6 +11,11 @@
     "start": "node server.mjs",
     "dev": "node --env-file=.env server.mjs",
     "test:push": "node --env-file=.env scripts/send-test.mjs",
-    "new-secret": "node scripts/generate-secret.mjs"
+    "new-secret": "node scripts/generate-secret.mjs",
+    "db:migrate": "node scripts/migrate-profiles.mjs"
+  },
+  "dependencies": {
+    "openid-client": "^6.9.1",
+    "pg": "8.23.1"
   }
 }

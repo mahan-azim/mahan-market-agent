@@ -531,7 +531,13 @@
     document.querySelectorAll("[data-admin-only]").forEach(el => el.classList.toggle("hidden", !state.isAdmin));
     $("#view-admin").classList.toggle("hidden", !state.isAdmin);
     if ($("#profile-email")) $("#profile-email").value = state.currentUser?.email || "";
-    $("#auth-open").textContent = "ورود به پلن (به‌زودی)";
+    $("#auth-open").textContent = state.currentUser ? "حساب من" : state.authConfigured ? "ورود" : "ورود (به‌زودی)";
+    $("#profile-nav").classList.toggle("hidden",!state.currentUser);
+    const profile=$("#view-profile"); profile.classList.toggle("hidden",!state.currentUser);
+    profile.inert=!state.currentUser;
+    profile.setAttribute("aria-hidden",String(!state.currentUser));
+    if(!state.currentUser && location.hash==="#profile") history.replaceState(null,"","#dashboard");
+    $("#profile-avatar").disabled=!state.currentUser || !state.avatarUploadEnabled;
     if (state.currentUser) {
       $("#auth-signed-in").classList.remove("hidden");
       $("#auth-methods").classList.add("hidden");
@@ -554,10 +560,10 @@
   }
 
   async function authApi(path, options = {}) {
-    if (!state.authClient) throw new Error("احراز هویت تنظیم نشده است.");
-    const { data } = await state.authClient.auth.getSession();
-    if (!data?.session?.access_token) throw new Error("نشست معتبر نیست؛ دوباره وارد شو.");
-    const headers = apiHeaders(data.session, options.body ? { "Content-Type": "application/json", ...(options.headers || {}) } : options.headers || {});
+    if (!state.directGoogle && !state.authClient) throw new Error("احراز هویت تنظیم نشده است.");
+    const {data} = state.directGoogle ? {} : await state.authClient.auth.getSession();
+    if (!state.directGoogle && !data?.session?.access_token) throw new Error("نشست معتبر نیست؛ دوباره وارد شو.");
+    const headers = apiHeaders(data?.session, options.body ? { "Content-Type": "application/json", ...(options.headers || {}) } : options.headers || {});
     const response = await fetch(path, { ...options, headers, cache: "no-store" });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error || `خطای سرور (${response.status})`);
@@ -565,41 +571,60 @@
   }
 
   async function syncAuthSession(session) {
-    if (!session || !state.authClient) {
-      state.currentUser = null; state.isAdmin = false; state.isOwner = false;
-      updateAdminVisibility();
-      return;
+    const sequence=++profileSessionSequence;
+    if (!state.directGoogle && (!session || !state.authClient)) {
+      state.currentUser=null; state.isAdmin=false; state.isOwner=false;
+      updateAdminVisibility(); paintProfile(); return;
     }
     try {
-      const response = await fetch("/api/auth/me", { headers: apiHeaders(session), cache: "no-store" });
-      const body = await response.json().catch(() => ({}));
-      state.currentUser = body.user || { email: session.user?.email || null, phone: session.user?.phone || null };
-      state.isAdmin = response.ok && Boolean(body.isAdmin);
-      state.isOwner = response.ok && Boolean(body.isOwner);
-      updateAdminVisibility();
-      if (state.isAdmin) await loadAdminPanel();
-      if (state.currentUser && !state.isAdmin && !$("#auth-modal").classList.contains("hidden")) {
-        setAuthMessage("ورود موفق بود، اما این حساب دسترسی مدیر ندارد. فقط مالک می‌تواند ایمیل حساب را به فهرست مدیران اضافه کند.", "warn");
-      }
+      const response=await fetch("/api/auth/me",{headers:apiHeaders(session),cache:"no-store"});
+      const body=await response.json().catch(()=>({}));
+      if(sequence!==profileSessionSequence)return;
+      if(response.status===401 && state.directGoogle){state.currentUser=null;updateAdminVisibility();paintProfile();return;}
+      if(!response.ok||!body.user)throw Error(body.error||"پروفایل هنوز آماده نیست.");
+      state.currentUser=body.user; state.isAdmin=false; state.isOwner=false;
+      updateAdminVisibility(); paintProfile();
+      if(location.hash==="#profile")showCurrentView();
     } catch (error) {
-      state.currentUser = { email: session.user?.email || null, phone: session.user?.phone || null };
-      state.isAdmin = false; state.isOwner = false; updateAdminVisibility();
-      console.warn("Could not resolve account role:", error.message);
+      if(sequence!==profileSessionSequence)return;
+      state.currentUser=null; state.isAdmin=false; state.isOwner=false;
+      updateAdminVisibility(); paintProfile(); setAuthMessage(error.message,"warn");
     }
   }
 
+  let profileSessionSequence=0;
   async function loadAuthConfig() {
     try {
       const response = await fetch("/api/auth/config", { cache: "no-store" });
       const config = await response.json();
-      state.authConfigured = Boolean(config.configured && window.supabase?.createClient);
+      state.directGoogle = config.directGoogle===true;
+      state.authConfigured = Boolean(config.configured && (state.directGoogle || window.supabase?.createClient));
+      state.oauthProviders = new Set((config.methods || []).filter(p=>["google","github","azure"].includes(p)));
+      state.avatarUploadEnabled = Boolean(config.avatarUploadEnabled);
+      document.querySelectorAll("[data-oauth]").forEach(el => {el.disabled=!state.authConfigured||!state.oauthProviders.has(el.dataset.oauth);});
+      const open=$("#auth-open");
+      open.disabled=!state.authConfigured;
+      open.title=state.authConfigured ? "" : "پس از آماده‌شدن ورود فعال می‌شود";
+      open.textContent=state.authConfigured ? "ورود" : "ورود (به‌زودی)";
       if (!state.authConfigured) {
         document.querySelectorAll("[data-oauth], #email-otp-form button").forEach(el => { el.disabled = true; });
         setAuthMessage("ورود هنوز تنظیم نشده است. در Railway متغیرهای SUPABASE_URL و SUPABASE_ANON_KEY را تنظیم و در Supabase روش‌های ورود را فعال کن.");
         return;
       }
+      if (state.directGoogle) {
+        await syncAuthSession(null);
+        const current = new URL(location.href);
+        const failure = current.searchParams.get("auth_error");
+        if (failure) {
+          current.searchParams.delete("auth_error");
+          history.replaceState(null,"",current.pathname+current.search+current.hash);
+          openAuth();
+          setAuthMessage(failure==="google_existing" ? "این ایمیل از قبل حساب دارد. با روش ورود قبلی وارد شو." : "ورود با گوگل انجام نشد. دوباره تلاش کن.","warn");
+        }
+        return;
+      }
       state.authClient = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey, {
-        auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+        auth: { flowType:"pkce", persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
       });
       state.authClient.auth.onAuthStateChange((_event, session) => {
         window.setTimeout(() => { syncAuthSession(session); }, 0);
@@ -615,7 +640,8 @@
   }
 
   async function submitOAuth(provider) {
-    if (!state.authClient) return setAuthMessage("سرویس ورود هنوز تنظیم نشده است.", "warn");
+    if (state.directGoogle && provider==="google" && state.oauthProviders?.has(provider)) { location.assign("/api/auth/google/start"); return; }
+    if (!state.authClient || !state.oauthProviders?.has(provider)) return setAuthMessage("این روش ورود هنوز تنظیم نشده است.", "warn");
     try {
       setAuthMessage("در حال انتقال به ارائه‌دهندهٔ ورود…");
       const options = { redirectTo: window.location.origin };
@@ -688,6 +714,11 @@
   $("#auth-dashboard").addEventListener("click", closeAuth);
   $("#auth-modal").addEventListener("click", event => { if (event.target === $("#auth-modal")) closeAuth(); });
   $("#auth-signout").addEventListener("click", async () => {
+    if (state.directGoogle) {
+      try { await authApi("/api/auth/logout",{method:"POST"}); await syncAuthSession(null); closeAuth(); }
+      catch (error) { setAuthMessage(error.message,"error"); }
+      return;
+    }
     if (!state.authClient) return;
     const { error } = await state.authClient.auth.signOut();
     if (error) setAuthMessage(`خروج ناموفق بود: ${error.message}`, "error");
@@ -827,12 +858,109 @@
     }
   });
   $("#admin-refresh").addEventListener("click", loadAdminPanel);
+  let thumbObjectURL=null, previewURL=null, approvedCandidate=null, photoRequest=0;
+  const profileMessage=(message)=>{$("#profile-message").textContent=message;};
+  function showInitial() {
+    $("#profile-photo").classList.add("hidden"); $("#profile-initial").classList.remove("hidden");
+  }
+  async function paintProfile(){
+    const current=state.currentUser, request=++photoRequest;
+    const image=$("#profile-photo"); showInitial(); image.removeAttribute("src");
+    if(thumbObjectURL){URL.revokeObjectURL(thumbObjectURL);thumbObjectURL=null;}
+    $("#profile-username").value=current?.username || "";
+    $("#profile-email").value=current?.email || "";
+    $("#profile-avatar-display").style.backgroundColor=/^#[0-9a-f]{6}$/i.test(current?.color||"")?current.color:"#31578d";
+    $("#profile-initial").textContent=current?.username ? current.username[0].toUpperCase() : "U";
+    $("#profile-provider").textContent=({google:"حساب Google",github:"حساب GitHub",azure:"حساب Microsoft"})[current?.provider]||"";
+    if(!current?.avatarUrl)return;
+    try{
+      let src=current.avatarUrl;
+      if(src.startsWith("/api/profile/avatar?v=")){
+        const {data}=state.directGoogle?{}:await state.authClient.auth.getSession();
+        const response=await fetch(src,{headers:apiHeaders(data?.session),cache:"no-store"});
+        if(!response.ok)return;
+        const blob=await response.blob();if(request!==photoRequest)return;
+        src=URL.createObjectURL(blob);thumbObjectURL=src;
+      } else {
+        const url=new URL(src);
+        if(url.protocol!=="https:"||!["lh3.googleusercontent.com","lh4.googleusercontent.com","lh5.googleusercontent.com","lh6.googleusercontent.com","avatars.githubusercontent.com"].includes(url.hostname))return;
+      }
+      if(request!==photoRequest)return;
+      image.referrerPolicy="no-referrer";
+      image.onload=()=>{if(request===photoRequest){image.classList.remove("hidden");$("#profile-initial").classList.add("hidden");}};
+      image.onerror=()=>{if(request===photoRequest)showInitial();};
+      image.src=src;
+    } catch {}
+  }
+  function clearAvatarPreview(){
+    approvedCandidate=null;
+    if(previewURL)URL.revokeObjectURL(previewURL);
+    previewURL=null;
+    $("#profile-preview").classList.add("hidden");
+    $("#profile-preview-image").removeAttribute("src");
+    $("#profile-avatar").value="";
+  }
+  async function avatarCandidate(file) {
+    if(!file || file.size>8_000_000) throw Error("عکس ورودی باید کمتر از ۸ مگابایت باشد.");
+    const bitmap=await createImageBitmap(file);
+    try {
+      if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>24_000_000)throw Error("ابعاد فایل ورودی بیش از اندازه بزرگ است.");
+      const canvas=document.createElement("canvas");
+      const ctx=canvas.getContext("2d");
+      if(!ctx)throw Error("پیش‌نمایش در این مرورگر در دسترس نیست.");
+      const encode=async(limit)=>{
+        const scale=Math.min(1,limit/Math.max(bitmap.width,bitmap.height));
+        canvas.width=Math.max(1,Math.round(bitmap.width*scale)); canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+        ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+        for(const q of [.92,.82,.72,.60]){
+          const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/webp",q));
+          if(blob?.type==="image/webp"&&blob.size<=5000)return {blob,width:canvas.width,height:canvas.height,smaller:scale<1};
+        }
+        return null;
+      };
+      // Keep original dimensions when the compressed WebP fits the cap.
+      if(Math.max(bitmap.width,bitmap.height)<=2048){const full=await encode(Infinity);if(full)return full;}
+      for(const size of [160,128,96,80,64,48]){if(size>=Math.max(bitmap.width,bitmap.height))continue;const candidate=await encode(size);if(candidate)return candidate;}
+      throw Error("نتونستم نسخهٔ WebP زیر ۵ کیلوبایت بسازم. عکس دیگه‌ای انتخاب کن.");
+    } finally {bitmap.close();}
+  }
+  let avatarSelection=0;
+  $("#profile-avatar").addEventListener("change",async e=>{
+    const f=e.target.files?.[0], selection=++avatarSelection;
+    clearAvatarPreview(); if(!f)return;
+    try {
+      const candidate=await avatarCandidate(f);if(selection!==avatarSelection)return;
+      approvedCandidate=candidate;
+      previewURL=URL.createObjectURL(candidate.blob);
+      $("#profile-preview-image").src=previewURL;
+      $("#profile-preview-details").textContent=(candidate.smaller?"نسخهٔ کوچک‌تر پیشنهادی: ":"نسخهٔ WebP بدون تغییر ابعاد: ")+candidate.width+" × "+candidate.height+" پیکسل؛ "+candidate.blob.size+" بایت.";
+      $("#profile-preview").classList.remove("hidden"); profileMessage("تا تأیید نکنی، عکسی آپلود نمی‌شود.");
+    } catch(e){if(selection===avatarSelection)profileMessage(e.message);}
+  });
+  $("#profile-cancel-avatar").addEventListener("click",()=>{avatarSelection++;clearAvatarPreview();profileMessage("عکس ذخیره نشد.");});
+  $("#profile-confirm-avatar").addEventListener("click",async e=>{
+    if(!approvedCandidate||!state.currentUser)return;
+    const button=e.currentTarget, blob=approvedCandidate.blob;button.disabled=true;
+    try {
+      const result=await authApi("/api/profile/avatar",{method:"PUT",headers:{"Content-Type":"image/webp"},body:blob});
+      state.currentUser={...state.currentUser,...result.user};clearAvatarPreview();paintProfile();profileMessage("عکس پروفایل ذخیره شد.");
+    } catch(e){profileMessage(e.message);} finally {button.disabled=false;}
+  });
+  $("#profile-save").addEventListener("click",async e=>{
+    const button=e.currentTarget, username=$("#profile-username").value.trim();
+    if(!/^[A-Za-z0-9_]{3,30}$/.test(username))return profileMessage("۳ تا ۳۰ حرف انگلیسی، عدد یا زیرخط وارد کن.");
+    button.disabled=true;
+    try {
+      const result=await authApi("/api/profile",{method:"PATCH",body:JSON.stringify({username})});
+      state.currentUser={...state.currentUser,...result.user};await paintProfile();profileMessage("نام کاربری ذخیره شد.");
+    } catch(e){profileMessage(e.message);} finally {button.disabled=false;}
+  });
   loadAuthConfig();
 
   const publicViewTitles = {dashboard:"نمای کلی بازار",settings:"تنظیمات",news:"اخبار بازار"};
-  const routeViewTitles = {...publicViewTitles, admin:"پنل مدیریت"};
+  const routeViewTitles = {...publicViewTitles, profile:"پروفایل من", admin:"پنل مدیریت"};
   function showView(requested) {
-    const view = Object.hasOwn(routeViewTitles, requested) && (requested !== "admin" || state.isAdmin)
+    const view = Object.hasOwn(routeViewTitles, requested) && (requested !== "admin" || state.isAdmin) && (requested !== "profile" || state.currentUser)
       ? requested : "dashboard";
     document.querySelectorAll(".view").forEach(el => el.classList.toggle("active", el.id === `view-${view}`));
     document.querySelectorAll(".nav-link").forEach(el => {
@@ -848,7 +976,7 @@
   }
   document.querySelectorAll("[data-view]").forEach(link => link.addEventListener("click", event => {
     const view = link.dataset.view;
-    if (view === "profile" || (view === "admin" && !state.isAdmin)) {
+    if ((view === "profile" && !state.currentUser) || (view === "admin" && !state.isAdmin)) {
       event.preventDefault();
       return;
     }

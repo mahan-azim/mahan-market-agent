@@ -1,4 +1,6 @@
 import http from 'node:http';
+import {createGoogleLogin,googleCallbackPath} from './lib/google-login.mjs';
+import {makeProfiles,profileFromIdentity,isUsername,isWebp} from './lib/user-profiles.mjs';
 import { createSheetsHistoryReader, mergeMarketHistory } from './lib/google-sheets-history.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,7 +40,13 @@ const MIME_TYPES = {
 };
 
 const OWNER_EMAIL = normalizeEmail(process.env.ADMIN_EMAIL || 'mahaneli1394@gmail.com') || 'mahaneli1394@gmail.com';
-const ACCOUNT_ACCESS_ENABLED = false; // Authentication stays disabled until the separate account workflow is ready.
+const SOCIAL_PROVIDERS = ['google','github','azure'];
+const enabledProviders = SOCIAL_PROVIDERS.filter(p=>String(process.env.AUTH_ENABLED_PROVIDERS || '').split(',').map(s=>s.trim()).includes(p));
+const ACCOUNT_ACCESS_ENABLED = process.env.ACCOUNT_ACCESS_ENABLED === 'true' && Boolean(process.env.DATABASE_URL) && enabledProviders.length > 0;
+const profiles = ACCOUNT_ACCESS_ENABLED ? makeProfiles() : null;
+const googleLogin=enabledProviders.includes('google') ? createGoogleLogin(profiles) : null;
+// Profile access must not implicitly enable the old email-based admin console.
+const ADMIN_ACCESS_ENABLED = false;
 let state = { latest: null, events: {}, adminEmails: [], workflowEnabled: true, paidOutput: null, userPlans: {}, predictionHistory: [] };
 let writeQueue = Promise.resolve();
 const sheetsHistoryReader = createSheetsHistoryReader();
@@ -311,17 +319,21 @@ function normalizeEmail(value) {
 }
 
 function isOwner(user) {
-  return Boolean(user?.emailVerified && user.email && user.email.toLowerCase() === OWNER_EMAIL);
+  return Boolean(ADMIN_ACCESS_ENABLED && user?.emailVerified && user.email && user.email.toLowerCase() === OWNER_EMAIL);
 }
 
 function isAdmin(user) {
-  if (!user?.emailVerified || !user.email) return false;
+  if (!ADMIN_ACCESS_ENABLED || !user?.emailVerified || !user.email) return false;
   const email = user.email.toLowerCase();
   return email === OWNER_EMAIL || state.adminEmails.includes(email);
 }
 
 async function getAuthenticatedUser(req) {
   if (!ACCOUNT_ACCESS_ENABLED) return null;
+  if (googleLogin?.hasSessionCookie(req)) {
+    try { return await googleLogin.user(req); } catch { return null; }
+  }
+  if (googleLogin) return null;
   const token = header(req, 'authorization').match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
   const supabaseUrl = String(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
   const anonKey = process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || '';
@@ -333,18 +345,14 @@ async function getAuthenticatedUser(req) {
     });
     if (!response.ok) return null;
     const raw = await response.json();
-    const identityVerified = Array.isArray(raw.identities) && raw.identities.some(identity => {
-      const data = identity?.identity_data || {};
-      return data.email_verified === true || data.verified === true;
-    });
-    return {
-      id: String(raw.id || ''),
-      email: normalizeEmail(raw.email),
-      phone: String(raw.phone || ''),
-      emailVerified: Boolean(raw.email_confirmed_at || identityVerified),
-      phoneVerified: Boolean(raw.phone_confirmed_at),
-      provider: String(raw.app_metadata?.provider || raw.identities?.[0]?.provider || '')
-    };
+    const provider=String(raw.app_metadata?.provider || '');
+    const email=normalizeEmail(raw.email);
+    const id=String(raw.id || '');
+    if(!enabledProviders.includes(provider) || !raw.email_confirmed_at || !email || Buffer.byteLength(email)>254 ||
+       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
+    return {id,email,issuer:new URL(supabaseUrl).origin,profile:profileFromIdentity(raw),
+      emailVerified:true,phone:'',phoneVerified:false,provider};
+
   } catch (error) {
     console.error('Supabase user verification failed:', error.message);
     return null;
@@ -743,30 +751,70 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { ok: true, service: 'mahan-market-agent', storage: 'file-backed' });
   }
 
+  if (['/api/auth/google/start',googleCallbackPath,'/api/auth/logout'].includes(pathname)) {
+    if (!googleLogin) return json(res,503,{error:'ورود مستقیم گوگل هنوز فعال نیست.'});
+    if (pathname==='/api/auth/google/start' && req.method==='GET') return googleLogin.begin(req,res);
+    if (pathname===googleCallbackPath && req.method==='GET') return googleLogin.finish(req,res);
+    if (pathname==='/api/auth/logout' && req.method==='POST') {
+      if (!googleLogin.validOrigin(req)) return json(res,403,{error:'مبدأ درخواست معتبر نیست.'});
+      try { await googleLogin.signout(req,res); } catch { return json(res,503,{error:'خروج موقتاً ممکن نیست.'}); }
+      return json(res,200,{ok:true});
+    }
+    return json(res,405,{error:'روش درخواست مجاز نیست.'});
+  }
   if (pathname === '/api/auth/config' && req.method === 'GET') {
+    if (googleLogin) return json(res,200,{configured:true,directGoogle:true,methods:['google'],avatarUploadEnabled:profiles.storageReady,accountAccessEnabled:true});
     const supabaseUrl = String(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
     const anonKey = process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || '';
-    return json(res, 200, {
-      configured: ACCOUNT_ACCESS_ENABLED && Boolean(supabaseUrl && anonKey),
-      supabaseUrl: supabaseUrl || null,
-      supabaseAnonKey: anonKey || null,
-      brand: 'Mahan Market Agent',
-      methods: ['google', 'azure', 'apple', 'github', 'email'], accountAccessEnabled: ACCOUNT_ACCESS_ENABLED
-    });
+    const configured = Boolean(ACCOUNT_ACCESS_ENABLED && supabaseUrl && anonKey);
+    return json(res, 200, {configured, supabaseUrl:configured ? supabaseUrl : null,
+      supabaseAnonKey:configured ? anonKey : null, methods:configured ? enabledProviders : [],
+      avatarUploadEnabled:configured && profiles.storageReady, accountAccessEnabled:configured});
   }
-  if (pathname === '/api/auth/me' && req.method === 'GET') {
-    if (!ACCOUNT_ACCESS_ENABLED) return json(res, 503, { error: 'ورود کاربران تا آماده‌شدن ورک‌فلوی مستقل غیرفعال است.' });
+  if (['/api/auth/me','/api/profile','/api/profile/avatar'].includes(pathname)) {
+    if (!ACCOUNT_ACCESS_ENABLED || !profiles) return json(res,503,{error:'ورود کاربران هنوز فعال نشده است.'});
+    if (googleLogin && ['PATCH','PUT','POST','DELETE'].includes(req.method) && !googleLogin.validOrigin(req)) return json(res,403,{error:'مبدأ درخواست معتبر نیست.'});
     const user = await getAuthenticatedUser(req);
-    if (!user) return json(res, 401, { error: 'نشست معتبر نیست یا احراز هویت تنظیم نشده است.', code: 'AUTH_REQUIRED' });
-    return json(res, 200, {
-      user: { id: user.id, email: user.email, phone: user.phone, emailVerified: user.emailVerified, phoneVerified: user.phoneVerified, provider: user.provider },
-      isAdmin: isAdmin(user),
-      isOwner: isOwner(user)
-    });
+    if (!user) return json(res,401,{error:'نشست معتبر نیست.'});
+    try {
+      if (pathname === '/api/auth/me' && req.method === 'GET') {
+        const profile=await profiles.ensure(user);
+        if(!profile) return json(res,409,{error:'این ایمیل از قبل پروفایل دارد. با روش ورود قبلی وارد شوید.'});
+        return json(res,200,{user:{...profile,provider:user.provider,emailVerified:true},isAdmin:false,isOwner:false});
+      }
+      if(pathname==='/api/profile' && req.method==='PATCH') {
+        const body=await readJsonBody(req,res);if(!body)return;
+        if(typeof body.username!=='string'||!isUsername(body.username))return json(res,400,{error:'نام کاربری باید ۳ تا ۳۰ حرف انگلیسی، عدد یا زیرخط باشد.'});
+        const profile=await profiles.update(user,body.username);
+        return profile?json(res,200,{user:profile}):json(res,404,{error:'پروفایل هنوز ساخته نشده است.'});
+      }
+      if(pathname==='/api/profile/avatar'){
+        if(!profiles.storageReady)return json(res,503,{error:'محل ذخیرهٔ عکس هنوز آماده نیست.'});
+        if(req.method==='GET'){
+          const bytes=await profiles.readAvatar(user);if(!bytes)return json(res,404,{error:'عکسی ثبت نشده است.'});
+          res.writeHead(200,{...JSON_HEADERS,'Content-Type':'image/webp','Content-Length':bytes.length});
+          return res.end(bytes);
+        }
+        if(req.method==='PUT'){
+          if(header(req,'content-type')!=='image/webp')return json(res,415,{error:'فقط نسخهٔ تأییدشدهٔ WebP پذیرفته می‌شود.'});
+          const chunks=[];let total=0;
+          for await (const chunk of req){total+=chunk.length;if(total>5000)return json(res,413,{error:'حجم عکس از ۵۰۰۰ بایت بیشتر است.'});chunks.push(chunk);}
+          const bytes=Buffer.concat(chunks);
+          if(!isWebp(bytes))return json(res,400,{error:'فایل WebP معتبر یا قابل پذیرش نیست.'});
+          const profile=await profiles.upload(user,bytes);
+          return profile?json(res,200,{user:profile}):json(res,404,{error:'پروفایل هنوز ساخته نشده است.'});
+        }
+      }
+      return json(res,405,{error:'روش درخواست مجاز نیست.'});
+    } catch (error) {
+      if(error.code==='23505')return json(res,409,{error:'این نام کاربری قبلاً انتخاب شده است.'});
+      console.error('Profile operation failed:',error.code||'PROFILE_OPERATION_FAILED');
+      return json(res,503,{error:'پروفایل موقتاً در دسترس نیست.'});
+    }
   }
 
   if (pathname.startsWith('/api/admin/')) {
-    if (!ACCOUNT_ACCESS_ENABLED) return json(res, 503, { error: 'پنل مدیریت فعلاً غیرفعال است.' });
+    if (!ADMIN_ACCESS_ENABLED) return json(res, 503, { error: 'پنل مدیریت فعلاً غیرفعال است.' });
     return adminApi(req, res, pathname);
   }
   if (pathname === '/api/publish') return publish(req, res);
@@ -805,3 +853,4 @@ function shutdown(signal) {
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
