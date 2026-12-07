@@ -750,7 +750,7 @@ const server = http.createServer(async (req, res) => {
   catch { return json(res, 400, { error: 'آدرس درخواست نامعتبر است.' }); }
 
   if(pathname==='/api/help/config' && req.method==='GET'){
-    return json(res,200,{enabled:Boolean(supportTickets)});
+    return json(res,200,{enabled:Boolean(supportTickets),aiEnabled:Boolean(supportTickets?.aiEnabled)});
   }
   if(pathname==='/api/help/tickets'){
     if(req.method!=='POST')return json(res,405,{error:'روش درخواست مجاز نیست.'});
@@ -763,7 +763,7 @@ const server = http.createServer(async (req, res) => {
     catch(e){return json(res,e.statusCode===413?413:400,{error:e.statusCode===413?HELP_MESSAGES.tooLong:HELP_MESSAGES.invalid});}
     const ticket=cleanTicket(body);
     if(!ticket)return json(res,400,{error:HELP_MESSAGES.invalid});
-    try{return json(res,201,{id:await supportTickets.add(ticket),state:'open'});}
+    try{return json(res,201,await supportTickets.add(ticket));}
     catch{console.error('Support ticket storage unavailable.');return json(res,503,{error:HELP_MESSAGES.unavailable});}
   }
 

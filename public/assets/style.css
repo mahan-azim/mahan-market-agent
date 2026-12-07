@@ -264,5 +264,5 @@ body[data-theme-mode="light"] .accuracy-metric-value{color:color-mix(in srgb,var
 #help-dialog{border:1px solid var(--border,#405061);border-radius:1rem;background:var(--panel,#15202d);color:var(--text,#e8eef5);padding:1.15rem;inline-size:min(32rem,calc(100% - 2rem));max-block-size:calc(100% - 2rem);text-align:start;margin:auto;box-shadow:0 12px 48px #0007}
 #help-dialog::backdrop{background:#0009}
 #help-form{display:grid;gap:.6rem}
-#help-form textarea,#help-form input{inline-size:100%;border:1px solid var(--border,#405061);border-radius:.65rem;background:transparent;color:inherit;padding:.65rem;font:inherit;}
+#help-form textarea,#help-form input:not([type=checkbox]){inline-size:100%;border:1px solid var(--border,#405061);border-radius:.65rem;background:transparent;color:inherit;padding:.65rem;font:inherit;}
 #help-result{overflow-wrap:anywhere;min-block-size:1.3rem}
