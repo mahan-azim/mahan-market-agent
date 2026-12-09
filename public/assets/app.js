@@ -186,7 +186,7 @@
       const id = key(asset);
       const legacy = rows.get(id);
       rows.set(id, {name:asset.name, past:asset.past ?? legacy?.past,
-        current:asset.price ?? legacy?.current, predicted:asset.predicted !== undefined ? asset.predicted : legacy?.predicted,
+        current:asset.price ?? legacy?.current, predicted:asset.predicted !== undefined ? asset.predicted : (legacy?.predicted ?? null),
         priority:asset.priority ?? legacy?.priority});
     }
     const rank = v => Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : Infinity;

@@ -2,7 +2,7 @@ name: Validate Mahan Market Agent
 
 on:
   push:
-    branches: [main]
+    branches: [main, accounts-postgres-foundation]
   pull_request:
     branches: [main]
 
@@ -16,11 +16,16 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install dependencies
+        run: npm ci
       - name: Check JavaScript syntax
         run: |
           node --check server.mjs
           node --check lib/google-sheets-history.mjs
+          node --check lib/support-tickets.mjs
+          node --check lib/support-triage.mjs
           node --check public/assets/app.js
+          node --check public/assets/help.js
           node --check scripts/send-test.mjs
           node --check scripts/generate-secret.mjs
           # n8n Code nodes execute inside a function body and legitimately use top-level return.

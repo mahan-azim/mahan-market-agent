@@ -266,3 +266,6 @@ body[data-theme-mode="light"] .accuracy-metric-value{color:color-mix(in srgb,var
 #help-form{display:grid;gap:.6rem}
 #help-form textarea,#help-form input:not([type=checkbox]){inline-size:100%;border:1px solid var(--border,#405061);border-radius:.65rem;background:transparent;color:inherit;padding:.65rem;font:inherit;}
 #help-result{overflow-wrap:anywhere;min-block-size:1.3rem}
+.help-history{max-block-size:16rem;overflow:auto;list-style:none;padding:0;display:grid;gap:.45rem;margin-block:.6rem;overscroll-behavior:contain}
+.help-history:empty{display:none}
+.help-history li{padding:.45rem .6rem;border-radius:.65rem;background:var(--panel2);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}

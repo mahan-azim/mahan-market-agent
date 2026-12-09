@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#07111b">
   <title>ماهان مارکت ایجنت | پایش بازار</title>
   <link rel="icon" type="image/svg+xml" href="/assets/mahan-market-agent.svg">
-  <link rel="stylesheet" href="/assets/style.css?v=20261207-help">
+  <link rel="stylesheet" href="/assets/style.css?v=20261207-help-chat">
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -389,17 +389,16 @@
   <dialog id="help-dialog" aria-labelledby="help-title">
     <h2 id="help-title">پشتیبانی</h2>
     <p class="settings-help">لطفاً رمز، کد تأیید، کلید API یا اطلاعات مالی نفرست.</p>
+    <ol id="help-history" class="help-history" aria-label="گفت‌وگو"></ol>
     <form id="help-form">
       <label for="help-message">توضیح</label>
       <textarea id="help-message" name="message" rows="5" minlength="12" maxlength="2000" required placeholder="چه اتفاقی افتاد؟ در کدام بخش؟"></textarea>
-      <label for="help-contact">ایمیل برای پاسخ (اختیاری)</label>
-      <input id="help-contact" name="contact" type="email" autocomplete="email" dir="ltr" maxlength="254">
-      <label id="help-ai-option" hidden><input type="checkbox" name="aiConsent"> برای راهنمایی اولیه، متن گزارش بدون ایمیل و اطلاعات حساب به سرویس هوش مصنوعی ارسال شود.</label>
+      <label id="help-ai-option" hidden><input type="checkbox" name="aiConsent"> برای پاسخ خودکار، متن درخواست و پیام‌های قبلی همین بخش از حساب خودم به سرویس مدل ارسال شود. سابقهٔ حساب تا ۳۰ روز نگه داشته می‌شود.</label>
       <p class="settings-help" id="help-result" role="status" aria-live="polite"></p>
-      <div class="help-actions"><button type="submit" class="button button-primary" id="help-send">ثبت درخواست</button><button type="button" class="button button-outline" id="help-close">بستن</button></div>
+      <div class="help-actions"><button type="submit" class="button button-primary" id="help-send">ثبت درخواست</button><button type="button" class="button button-outline" id="help-human" hidden>درخواست پشتیبانی انسانی</button><button type="button" class="button button-outline" id="help-clear" hidden>پاک کردن سابقه</button><button type="button" class="button button-outline" id="help-close">بستن</button></div>
     </form>
   </dialog>
-  <script src="/assets/app.js?v=20261207-direct-google"></script>
-  <script src="/assets/help.js?v=2"></script>
+  <script src="/assets/app.js?v=20261208-market-null"></script>
+  <script src="/assets/help.js?v=4"></script>
 </body>
 </html>

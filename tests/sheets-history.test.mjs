@@ -7,7 +7,7 @@ const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, private
 const account = JSON.stringify({ type: 'service_account', client_email: 'sheets-reader@example-project.iam.gserviceaccount.com', private_key: privateKey });
 const spreadsheetId = '1SttggF6pfCaDAnXR9Tiqsjb9ZQK0aX-FhumkiYqul6w';
 
-test('private Google Sheets reader requests only time and actual price columns and caches ten minutes', async () => {
+test('private Google Sheets reader requests only time and price columns and caches ten minutes', async () => {
   const requests = [];
   let clock = Date.parse('2026-11-22T22:30:00Z');
   const mockFetch = async (url, options) => {
@@ -19,16 +19,20 @@ test('private Google Sheets reader requests only time and actual price columns a
     assert.equal(options.headers.Authorization, 'Bearer test-token');
     if (String(url).includes('/values:batchGet?')) {
       const ranges = new URL(url).searchParams.getAll('ranges');
-      assert.equal(ranges.length, 3);
+      assert.equal(ranges.length, 5);
       assert.match(ranges[0], /!A2:A$/);
       assert.match(ranges[1], /!B2:B$/);
       assert.match(ranges[2], /!F2:F$/);
+      assert.match(ranges[3], /!C2:C$/);
+      assert.match(ranges[4], /!G2:G$/);
       // Neither the paid nor free analysis column is ever fetched.
       assert.ok(!ranges.some(range => /![DE]2:[DE]$/.test(range)));
       return Response.json({ valueRanges: [
         { values: [['2026-11-22T14:17:11.321-08:00'], ['2026-11-22T14:27:11.321-08:00']] },
         { values: [['2,687,800'], ['2,700,000']] },
-        { values: [['3,100,000'], ['3,200,000']] }
+        { values: [['3,100,000'], ['3,200,000']] },
+        { values: [['2,710,000']] },
+        { values: [['3,150,000']] }
       ] });
     }
     assert.match(String(url), /!A1%3AAZ1/);
@@ -47,6 +51,8 @@ test('private Google Sheets reader requests only time and actual price columns a
   assert.deepEqual(history.USD.map(p => p.price), [2687800, 2700000]);
   assert.equal(history.USD[0].time, '2026-11-22T22:17:11.321Z');
   assert.deepEqual(history.EUR.map(p => p.price), [3100000, 3200000]);
+  assert.deepEqual(history.USD.map(p => p.predicted_price), [2710000, null]);
+  assert.deepEqual(history.EUR.map(p => p.predicted_price), [3150000, null]);
   assert.equal(requests.length, 3);
 
   await reader.getHistory();

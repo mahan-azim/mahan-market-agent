@@ -752,6 +752,19 @@ const server = http.createServer(async (req, res) => {
   if(pathname==='/api/help/config' && req.method==='GET'){
     return json(res,200,{enabled:Boolean(supportTickets),aiEnabled:Boolean(supportTickets?.aiEnabled)});
   }
+  if(pathname==='/api/help/history'){
+    if(!supportTickets)return json(res,503,{error:HELP_MESSAGES.unavailable});
+    if(!['GET','DELETE'].includes(req.method))return json(res,405,{error:'روش درخواست مجاز نیست.'});
+    if(req.method==='DELETE'&&header(req,'origin')!==supportTickets.origin)return json(res,403,{error:'مبدأ درخواست معتبر نیست.'});
+    const user=await getAuthenticatedUser(req);
+    if(!user)return json(res,401,{error:'برای سابقه وارد حساب خودت شو.'});
+    try{
+      if(req.method==='DELETE'){await supportTickets.clearHistory(user);return json(res,200,{ok:true});}
+      const kind=new URL(req.url,'http://localhost').searchParams.get('kind');
+      if(!['support','problem'].includes(kind))return json(res,400,{error:HELP_MESSAGES.invalid});
+      return json(res,200,{history:await supportTickets.history(user,kind)});
+    }catch{return json(res,503,{error:HELP_MESSAGES.unavailable});}
+  }
   if(pathname==='/api/help/tickets'){
     if(req.method!=='POST')return json(res,405,{error:'روش درخواست مجاز نیست.'});
     if(!supportTickets)return json(res,503,{error:HELP_MESSAGES.unavailable});
@@ -763,7 +776,7 @@ const server = http.createServer(async (req, res) => {
     catch(e){return json(res,e.statusCode===413?413:400,{error:e.statusCode===413?HELP_MESSAGES.tooLong:HELP_MESSAGES.invalid});}
     const ticket=cleanTicket(body);
     if(!ticket)return json(res,400,{error:HELP_MESSAGES.invalid});
-    try{return json(res,201,await supportTickets.add(ticket));}
+    try{const user=await getAuthenticatedUser(req);const result=await supportTickets.add(ticket,user);return json(res,result.state==='open'?201:200,result);}
     catch{console.error('Support ticket storage unavailable.');return json(res,503,{error:HELP_MESSAGES.unavailable});}
   }
 

@@ -9,16 +9,11 @@ const html = readFileSync(path.join(root, 'public/index.html'), 'utf8');
 const script = readFileSync(path.join(root, 'public/assets/app.js'), 'utf8');
 const css = readFileSync(path.join(root, 'public/assets/style.css'), 'utf8');
 
-test('profile coming soon is visible, disabled and cannot be opened', () => {
-  assert.match(html, /class="nav-link nav-link-disabled" id="profile-nav" role="link" aria-disabled="true"/);
-  assert.match(html, /پروفایل \(به‌زودی\)<\/span>/);
-  assert.doesNotMatch(html, /id="profile-nav"[^>]*href=/);
-  assert.doesNotMatch(html, /id="profile-nav"[^>]*data-view=/);
+test('profile starts hidden and only opens after an account is loaded', () => {
+  assert.match(html, /class="nav-link hidden" id="profile-nav" href="#profile"/);
   assert.match(html, /class="view hidden" id="view-profile" aria-hidden="true" inert/);
-  assert.match(html, /id="profile-username"[^>]*disabled/);
-  assert.match(script, /if \(view === "profile"\) return/);
-  assert.doesNotMatch(script, /\["dashboard","settings","profile"/);
-  assert.match(css, /\.nav-link\.nav-link-disabled[^\n]*pointer-events:none/);
+  assert.match(script, /profile\.inert=!state\.currentUser/);
+  assert.match(script, /requested !== "profile" \|\| state\.currentUser/);
 });
 
 test('warning is easily distinguishable in light mode', () => {
@@ -32,7 +27,8 @@ test('existing refresh button is preserved', () => {
   assert.match(script, /\$\("#refresh-btn"\)\.addEventListener\("click", refresh\)/);
 });
 
-test('updated JS and CSS are requested with fresh asset versions', () => {
-  assert.match(html, /\/assets\/style\.css\?v=20261130-prediction-scenarios/);
-  assert.match(html, /\/assets\/app\.js\?v=20261130-prediction-scenarios/);
+test('app, style and help assets are versioned for browser caches', () => {
+  assert.match(html, /\/assets\/style\.css\?v=[a-z0-9-]+"/);
+  assert.match(html, /\/assets\/app\.js\?v=[a-z0-9-]+"/);
+  assert.match(html, /\/assets\/help\.js\?v=[a-z0-9-]+"/);
 });
