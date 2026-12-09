@@ -1,5 +1,6 @@
 import http from 'node:http';
 import {makeSupportTickets,cleanTicket,HELP_MESSAGES} from './lib/support-tickets.mjs';
+import {makeProjectGmailTest} from './lib/project-gmail-test.mjs';
 import {createGoogleLogin,googleCallbackPath} from './lib/google-login.mjs';
 import {makeProfiles,profileFromIdentity,isUsername,isWebp} from './lib/user-profiles.mjs';
 import { createSheetsHistoryReader, mergeMarketHistory } from './lib/google-sheets-history.mjs';
@@ -52,6 +53,7 @@ let state = { latest: null, events: {}, adminEmails: [], workflowEnabled: true, 
 let writeQueue = Promise.resolve();
 const sheetsHistoryReader = createSheetsHistoryReader();
 const supportTickets=makeSupportTickets();
+const projectGmailTest=makeProjectGmailTest();
 let publishWindow = { startedAt: Date.now(), count: 0 };
 const MAX_PUBLISH_REQUESTS_PER_MINUTE = 120;
 
@@ -748,6 +750,23 @@ const server = http.createServer(async (req, res) => {
   let pathname;
   try { pathname = new URL(req.url || '/', `http://${host}`).pathname; }
   catch { return json(res, 400, { error: 'آدرس درخواست نامعتبر است.' }); }
+
+  if(pathname==='/api/help/project-gmail-test'){
+    if(!projectGmailTest||!googleLogin)return json(res,404,{enabled:false});
+    if(!['GET','POST'].includes(req.method))return json(res,405,{error:'روش درخواست مجاز نیست.'},{Allow:'GET, POST'});
+    if(req.method==='POST'&&!googleLogin.validOrigin(req))return json(res,403,{error:'مبدأ درخواست معتبر نیست.'});
+    const user=await getAuthenticatedUser(req);
+    if(!user)return json(res,401,{enabled:false});
+    const address=String(user.email||'').trim().toLowerCase();
+    if(user.provider!=='google'||user.issuer!=='https://accounts.google.com'||!user.emailVerified||
+        !/^mahan\.?market\.?agent@gmail\.com$/.test(address))return json(res,403,{enabled:false});
+    if(req.method==='GET')return json(res,200,{enabled:true});
+    const result=await projectGmailTest();
+    if(result.ok)return json(res,200,{sent:true});
+    if(result.reason==='rate')return json(res,429,{error:'برای تکرار آزمون کمی صبر کنید.'},{'Retry-After':'60'});
+    console.warn('MARKET_GMAIL_TEST_FAILED reason='+result.reason);
+    return json(res,503,{error:'ارسال ایمیل آزمایشی تأیید نشد.'});
+  }
 
   if(pathname==='/api/help/config' && req.method==='GET'){
     return json(res,200,{enabled:Boolean(supportTickets),aiEnabled:Boolean(supportTickets?.aiEnabled)});
